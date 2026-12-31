@@ -205,7 +205,11 @@ export const SYSTEMS: SystemDefinition[] = [
       { peer: 'EAM', direction: 'upstream', dataObjects: '设备预防性维护停机窗口' },
     ],
     downstream: [
-      { peer: 'MES', direction: 'downstream', dataObjects: '已发布排程版本、工序起止时间与机台指派' },
+      {
+        peer: 'MES',
+        direction: 'downstream',
+        dataObjects: '已发布排程版本、工序起止时间与机台指派',
+      },
       { peer: 'SRM', direction: 'downstream', dataObjects: '齐套缺料加急采购协同建议' },
       { peer: 'OMS', direction: 'downstream', dataObjects: '可承诺交期(CTP/ATP)回算结果' },
     ],
@@ -475,7 +479,10 @@ export const SYSTEMS: SystemDefinition[] = [
     coreCapabilities: [
       { title: '图文档与版本控制', detail: '集中管理 3D/2D 图纸、规格书及检出检入审批流。' },
       { title: 'BOM 结构与替代料', detail: '维护 EBOM 向 MBOM 转化、优选替代料与工艺路线。' },
-      { title: '工程变更(ECN)闭环', detail: '评估变更对库存、在制工单和在途采购的影响与生效范围。' },
+      {
+        title: '工程变更(ECN)闭环',
+        detail: '评估变更对库存、在制工单和在途采购的影响与生效范围。',
+      },
       { title: '研发项目阶段门', detail: '跟踪立项、样机、小批试产(NPI)至量产发布节点。' },
     ],
     primaryKeys: ['图号', '版本', '生效范围'],
@@ -485,7 +492,11 @@ export const SYSTEMS: SystemDefinition[] = [
     ],
     downstream: [
       { peer: 'ERP', direction: 'downstream', dataObjects: '量产发布 MBOM、物料版本与生效日期' },
-      { peer: 'MES', direction: 'downstream', dataObjects: '最新作业指导书(SOP)、工艺版本与 ECN 范围' },
+      {
+        peer: 'MES',
+        direction: 'downstream',
+        dataObjects: '最新作业指导书(SOP)、工艺版本与 ECN 范围',
+      },
       { peer: 'QMS', direction: 'downstream', dataObjects: '检验技术规范与关键特性(CTQ)' },
       { peer: 'CRM', direction: 'downstream', dataObjects: '标准产品型谱与选配参数' },
     ],
@@ -637,7 +648,10 @@ export const SYSTEMS: SystemDefinition[] = [
     ],
     workflowSteps: ['需求汇总', '物料计划', '采购/生产', '库存过账', '成本核算'],
     coreCapabilities: [
-      { title: 'MRP 物料需求计划', detail: '基于销售订单与预测展开 BOM 净需求，生成采购/生产建议。' },
+      {
+        title: 'MRP 物料需求计划',
+        detail: '基于销售订单与预测展开 BOM 净需求，生成采购/生产建议。',
+      },
       { title: '采购销售与总账主干', detail: '管理标准单据流、应收应付结算与税务发票协同。' },
       { title: '库存账务汇总过账', detail: '以凭证维度承接 WMS/MES 实绩过账，维护财务存货价值。' },
       { title: '成本核算与盈利分析', detail: '归集料工费实际差异，核算订单与批次毛利。' },
@@ -812,7 +826,10 @@ export const SYSTEMS: SystemDefinition[] = [
       { title: '统一编码规则引擎', detail: '支持多段式分类编码、属性模板与必填校验规范。' },
       { title: '相似度查重与清洗', detail: '申请提交时自动比对规格参数，拦截重复或冲突词条。' },
       { title: '跨系统版本发布', detail: '按生效时间推送黄金主数据至 ERP/PLM/MES/WMS/CRM 等。' },
-      { title: '分发状态与回执监控', detail: '实时核对各下游系统 ACK 回执，支持失败重推与差异修复。' },
+      {
+        title: '分发状态与回执监控',
+        detail: '实时核对各下游系统 ACK 回执，支持失败重推与差异修复。',
+      },
     ],
     primaryKeys: ['统一编码', '版本', '生效时间'],
     upstream: [

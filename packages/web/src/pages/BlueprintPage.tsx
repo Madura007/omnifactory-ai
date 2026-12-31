@@ -12,7 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { SYSTEM_GROUPS } from '@omnifactory/shared';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import { usePlatform } from '../context/PlatformContext';
 
 const PRICING_TIERS = [
@@ -44,8 +44,8 @@ const PRICING_TIERS = [
     tier: 'Flagship',
     range: '12–16 套系统',
     discount: '25%',
-    aiMesh: '包含（旗舰多智能体）',
-    target: '多厂协同与灯塔工厂底座',
+    aiMesh: '包含',
+    target: '多域协同规划底座',
     days: '210–280 天',
   },
 ];
@@ -54,14 +54,14 @@ const SCOPE_MATRIX = [
   {
     category: '既有系统',
     owner: '客户 IT / 现有供应商',
-    scope: '保留已投产财务/ERP/HR 核心系统，提供标准 REST/JDBC 接口与数据字典',
+    scope: '保留已投产财务/ERP/HR 核心系统，提供标准 HTTP/JSON 接口与数据字典',
     phase: '复用接入',
   },
   {
     category: '设备与第三方',
     owner: '自动化集成商 / 设备厂',
-    scope: 'PLC/CNC/传感器 OPC-UA、Modbus、条码枪与物流堆垛机协议采集点位开放',
-    phase: '接口联调',
+    scope: 'PLC/CNC/传感器 OPC-UA、Modbus、条码枪协议采集（首版仅提供参考接口契约，直采属 P2）',
+    phase: 'P2 演进',
   },
   {
     category: '业务数据提供方',
@@ -72,14 +72,14 @@ const SCOPE_MATRIX = [
   {
     category: '本期实施范围',
     owner: 'OmniFactory 交付团队',
-    scope: '所选模块配置、SOT 边界治理、幂等事件总线部署、AI 作用域编排与关键用户培训',
+    scope: '所选台账模块配置、SOT 边界治理、事务 Outbox 总线部署、AI 提案审批与关键用户培训',
     phase: '本期交付',
   },
   {
     category: '后续建设',
     owner: '联合数智化委员会',
-    scope: '预测性维护模型精调、跨基地 APS 优化算法升级、供应链金融与客户门户延伸',
-    phase: '二期演进',
+    scope: '16 域深度垂直算法引擎、边缘离线缓冲、多租户 SaaS 与全矩阵适配器',
+    phase: 'P2 演进',
   },
 ];
 
@@ -95,35 +95,59 @@ const ROLLOUT_STAGES = [
     stage: 'Stage 1',
     title: '蓝图冻结与主数据治理',
     duration: '第 1–4 周',
-    desc: '确认生产模式预设、SOT 归属、清洗物料/BOM/库位主数据，完成 IT/OT 网络分区规划。',
+    desc: '确认生产模式预设、SOT 归属、清洗物料/BOM/库位主数据，完成导入暂存校验。',
   },
   {
     stage: 'Stage 2',
-    title: '核心主干与幂等总线部署',
+    title: '核心主干与 Outbox 部署',
     duration: '第 5–10 周',
-    desc: '上线选定的核心执行系统与 eventId 幂等事件总线，打通工单、批次、报工与库存变动链。',
+    desc: '上线选定域台账与事务 Outbox 总线，打通工单、批次、报工与库存变动链。',
   },
   {
     stage: 'Stage 3',
-    title: '端到端联调与 AI 协同验证',
+    title: '端到端联调与 AI 审批验证',
     duration: '第 11–14 周',
-    desc: '完成回执丢失对账演练、批次正反向追溯测试、KPI 口径校验及跨系统 AI 动作审批演练。',
+    desc: '完成回执丢失对账演练、批次正反向追溯测试、KPI 口径校验及双人复核审批演练。',
   },
   {
     stage: 'Stage 4',
-    title: '试运行切账与灯塔验收',
+    title: '试运行切账与正式验收',
     duration: '第 15–16+ 周',
-    desc: '双轨运行核平账实差异，关闭试点手工台账，移交运维手册并输出 ROI 阶段复盘。',
+    desc: '双轨运行核平账实差异，关闭试点手工台账，移交运维 Runbook 并复盘 ROI。',
   },
 ];
 
 const ACCEPTANCE_GATES = [
-  { gate: 'Gate 1', title: '蓝图与边界签收', criteria: 'SOT 主源矩阵与接口清单获双方负责人签署，零未决多头写入冲突。' },
-  { gate: 'Gate 2', title: '主数据准确率达标', criteria: '物料/BOM/客户/设备编码查重通过率 ≥ 99.5%，分发回执 100% 对齐。' },
-  { gate: 'Gate 3', title: '接口幂等与恢复验证', criteria: '模拟 DELIVERED_ACK_LOST 重复推送 100% 拦截，账务仅过账一次。' },
-  { gate: 'Gate 4', title: '正反向谱系穿透', criteria: '任选原料批次可在 5 秒内定位关联工单、序列号、检验结论与发运单。' },
-  { gate: 'Gate 5', title: '账实与 KPI 一致性', criteria: '试点期实物库位与财务账差异率 < 0.2%，6 大核心 KPI 可点击下钻至原始单据。' },
-  { gate: 'Gate 6', title: '运维移交与正式上线', criteria: '连续 14 天稳定运行无 P1 故障，关键用户通过操作考核并完成应急回滚演练。' },
+  {
+    gate: 'Gate 1',
+    title: '蓝图与边界签收',
+    criteria: 'SOT 主源矩阵与接口清单获双方签署，零未决多头写入冲突。',
+  },
+  {
+    gate: 'Gate 2',
+    title: '主数据准确率达标',
+    criteria: '物料/BOM/客户/设备编码查重通过率 ≥ 99.5%，分发回执对齐。',
+  },
+  {
+    gate: 'Gate 3',
+    title: '接口幂等与恢复验证',
+    criteria: '模拟重复推送 100% 拦截，死信可安全重放且账务仅过账一次。',
+  },
+  {
+    gate: 'Gate 4',
+    title: '正反向谱系穿透',
+    criteria: '任选原料批次可在 5 秒内定位关联工单、序列号、检验结论与发运单。',
+  },
+  {
+    gate: 'Gate 5',
+    title: '账实与 KPI 一致性',
+    criteria: '6 大核心 KPI 标注口径版本与数据状态，可下钻至原始业务单据。',
+  },
+  {
+    gate: 'Gate 6',
+    title: '运维移交与正式上线',
+    criteria: '备份/恢复演练 RPO≤15m/RTO≤60m 达标，完成应急回滚验收。',
+  },
 ];
 
 function formatCny(v: number) {
@@ -145,7 +169,7 @@ function triggerDownload(content: string, filename: string, mime: string) {
 export function BlueprintPage() {
   const { config, governance, presets, systems, activeSystems } = usePlatform();
   const [exporting, setExporting] = useState<'md' | 'json' | null>(null);
-  const [exportNote, setExportNote] = useState<string | null>(null);
+  const [exportNote, setExportNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const activePreset = useMemo(
     () => presets.find((p) => p.id === config?.activePresetId) ?? null,
@@ -166,19 +190,21 @@ export function BlueprintPage() {
       const result = await api.exportBlueprint(format);
       const stamp = new Date().toISOString().slice(0, 10);
       if (format === 'md') {
-        const text =
-          typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+        const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
         triggerDownload(text, `OmniFactory-Blueprint-${stamp}.md`, 'text/markdown;charset=utf-8');
-        setExportNote('已导出 Markdown 商业方案书');
+        setExportNote({ ok: true, text: '已导出 Markdown 售前测算方案书' });
       } else {
-        const text =
-          typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+        const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
         triggerDownload(text, `OmniFactory-Config-${stamp}.json`, 'application/json;charset=utf-8');
-        setExportNote('已导出 JSON 系统配置清单');
+        setExportNote({ ok: true, text: '已导出 JSON 系统配置清单' });
       }
       setTimeout(() => setExportNote(null), 3500);
     } catch (err) {
-      setExportNote(`导出失败：${err instanceof Error ? err.message : '未知错误'}`);
+      const reqId = err instanceof ApiError && err.requestId ? ` [${err.requestId}]` : '';
+      setExportNote({
+        ok: false,
+        text: `导出失败：${err instanceof Error ? err.message : '未知错误'}${reqId}`,
+      });
     } finally {
       setExporting(null);
     }
@@ -193,18 +219,23 @@ export function BlueprintPage() {
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-medium text-sky-700 dark:text-cyan-300">
                 <FileText className="h-3 w-3" />
-                商业蓝图与交付建议书
+                售前测算工具 · 商业蓝图与交付建议书
+              </span>
+              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                测算参考 · 非正式合同报价
               </span>
               <span className="rounded-full border border-[var(--of-border-strong)] bg-[var(--of-surface-elevated)] px-2.5 py-0.5 text-[11px] text-[var(--of-text-muted)]">
-                方案基线：{activePreset ? activePreset.name : '自定义组合'} · {activeSystems.length} 套系统
+                基线：{activePreset ? activePreset.name : '自定义组合'} · {activeSystems.length}{' '}
+                套系统
               </span>
             </div>
             <h1 className="text-xl font-semibold tracking-tight text-[var(--of-text)] md:text-2xl">
-              {config?.companyName || 'OmniFactory 智造示范工厂'} · 数字化建设方案与报价
+              {config?.companyName || 'OmniFactory 工作空间'} · 数字化建设方案与售前测算
             </h1>
             <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-[var(--of-text-muted)] md:text-sm">
-              面向管理层、投资方与 IT/业务评审委员会的动态生成方案：基于当前启用的 {activeSystems.length} 套系统自动计算
-              阶梯报价、SOT 职责边界、实施范围（Diagram 59）与四阶段六门禁验收路径（Diagram 60）。
+              面向管理层与 IT/业务评审委员会的售前测算工具：基于当前选中的 {activeSystems.length}{' '}
+              套模块动态计算参考年度预算、SOT 职责边界、实施范围（Diagram
+              59）与四阶段六门禁验收路径（Diagram 60）。最终商业条款以商务合同与实施 SOW 为准。
             </p>
           </div>
 
@@ -238,18 +269,23 @@ export function BlueprintPage() {
               </button>
             </div>
             {exportNote && (
-              <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                {exportNote}
+              <span
+                className={`text-[11px] font-medium ${
+                  exportNote.ok
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400'
+                }`}
+              >
+                {exportNote.text}
               </span>
             )}
           </div>
         </div>
 
-        {/* Summary KPI Strip */}
         {quote && (
           <div className="mt-5 grid grid-cols-2 gap-3 border-t border-[var(--of-border)] pt-5 md:grid-cols-4">
             <div className="rounded-lg bg-[var(--of-surface-elevated)] p-3.5">
-              <div className="text-[11px] text-[var(--of-text-dim)]">折扣后年度订阅</div>
+              <div className="text-[11px] text-[var(--of-text-dim)]">参考年度测算价</div>
               <div className="mt-1 tabular-nums font-mono text-xl font-bold text-[var(--of-text)]">
                 {formatCny(quote.finalAnnualCny)}
               </div>
@@ -258,22 +294,20 @@ export function BlueprintPage() {
               </div>
             </div>
             <div className="rounded-lg bg-[var(--of-surface-elevated)] p-3.5">
-              <div className="text-[11px] text-[var(--of-text-dim)]">当前套餐等级</div>
+              <div className="text-[11px] text-[var(--of-text-dim)]">参考套餐等级</div>
               <div className="mt-1 font-mono text-xl font-bold text-sky-600 dark:text-cyan-400">
                 {quote.tier}
               </div>
               <div className="text-[10px] text-[var(--of-text-dim)]">
-                享 {quote.bundleDiscountPct}% 组合包折扣
+                测算折扣 {quote.bundleDiscountPct}%
               </div>
             </div>
             <div className="rounded-lg bg-[var(--of-surface-elevated)] p-3.5">
-              <div className="text-[11px] text-[var(--of-text-dim)]">预计并行实施周期</div>
+              <div className="text-[11px] text-[var(--of-text-dim)]">参考实施周期</div>
               <div className="mt-1 tabular-nums font-mono text-xl font-bold text-[var(--of-text)]">
                 {quote.estimatedDays} 天
               </div>
-              <div className="text-[10px] text-[var(--of-text-dim)]">
-                分阶段并行交付波次
-              </div>
+              <div className="text-[10px] text-[var(--of-text-dim)]">分阶段并行交付波次</div>
             </div>
             <div className="rounded-lg bg-[var(--of-surface-elevated)] p-3.5">
               <div className="text-[11px] text-[var(--of-text-dim)]">治理成熟度评分</div>
@@ -288,12 +322,12 @@ export function BlueprintPage() {
         )}
       </section>
 
-      {/* Selected Systems Quote Breakdown */}
+      {/* Selected Systems Breakdown */}
       <section className="of-surface rounded-xl p-5">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--of-text)]">
             <Layers className="h-4 w-4 text-cyan-500" />
-            本期选中系统报价明细（{selectedDefs.length} 套）
+            售前测算明细表（{selectedDefs.length} 套模块）
           </h2>
           <Link
             to="/composer"
@@ -310,8 +344,8 @@ export function BlueprintPage() {
                 <th className="py-2 pr-3 font-medium">系统</th>
                 <th className="px-3 py-2 font-medium">所属域</th>
                 <th className="px-3 py-2 font-medium">核心价值定位</th>
-                <th className="px-3 py-2 text-right font-medium">单套年费 (CNY)</th>
-                <th className="px-3 py-2 text-right font-medium">单套年费 (USD)</th>
+                <th className="px-3 py-2 text-right font-medium">参考年费 (CNY)</th>
+                <th className="px-3 py-2 text-right font-medium">参考年费 (USD)</th>
                 <th className="py-2 pl-3 text-right font-medium">基准人日</th>
               </tr>
             </thead>
@@ -342,25 +376,32 @@ export function BlueprintPage() {
                   </td>
                 </tr>
               ))}
+              {selectedDefs.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-xs text-[var(--of-text-dim)]">
+                    当前未选择任何系统模块，请先前往编排器配置。
+                  </td>
+                </tr>
+              )}
               {quote && selectedDefs.length > 0 && (
                 <>
                   <tr className="bg-[var(--of-surface-elevated)] font-medium">
                     <td colSpan={3} className="px-3 py-2.5 text-[var(--of-text-muted)]">
-                      牌价小计（组合包折扣 -{quote.bundleDiscountPct}%）
+                      目录价小计（阶梯测算折扣 -{quote.bundleDiscountPct}%）
                     </td>
-                    <td className="tabular-nums px-3 py-2.5 text-right font-mono line-through text-[var(--of-text-dim)]">
+                    <td className="tabular-nums px-3 py-2.5 text-right font-mono text-[var(--of-text-dim)] line-through">
                       {formatCny(quote.annualLicenseCny)}
                     </td>
-                    <td className="tabular-nums px-3 py-2.5 text-right font-mono line-through text-[var(--of-text-dim)]">
+                    <td className="tabular-nums px-3 py-2.5 text-right font-mono text-[var(--of-text-dim)] line-through">
                       ${quote.annualLicenseUsd.toLocaleString('en-US')}
                     </td>
                     <td className="tabular-nums py-2.5 pl-3 text-right font-mono text-[var(--of-text-dim)]">
-                      并行压缩后 {quote.estimatedDays} d
+                      并行参考 {quote.estimatedDays} d
                     </td>
                   </tr>
                   <tr className="bg-[var(--of-accent-soft)] font-semibold">
                     <td colSpan={3} className="px-3 py-3 text-sky-700 dark:text-cyan-300">
-                      折后最终年度总价（{quote.tier} 套餐）
+                      折后参考年度测算总价（{quote.tier}）
                     </td>
                     <td className="tabular-nums px-3 py-3 text-right font-mono text-sm text-sky-700 dark:text-cyan-300">
                       {formatCny(quote.finalAnnualCny)}
@@ -369,7 +410,7 @@ export function BlueprintPage() {
                       ${quote.finalAnnualUsd.toLocaleString('en-US')}
                     </td>
                     <td className="tabular-nums py-3 pl-3 text-right font-mono text-xs text-sky-700 dark:text-cyan-300">
-                      {quote.estimatedDays} 天上线
+                      {quote.estimatedDays} 天参考
                     </td>
                   </tr>
                 </>
@@ -381,9 +422,7 @@ export function BlueprintPage() {
 
       {/* 4-Tier Pricing Comparison */}
       <section className="space-y-3">
-        <h2 className="text-sm font-semibold text-[var(--of-text)]">
-          四档商业订阅梯度对比
-        </h2>
+        <h2 className="text-sm font-semibold text-[var(--of-text)]">四档售前测算梯度参考</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {PRICING_TIERS.map((t) => {
             const isCurrent = quote?.tier === t.tier;
@@ -402,7 +441,7 @@ export function BlueprintPage() {
                   </span>
                   {isCurrent && (
                     <span className="rounded bg-cyan-600 px-1.5 py-0.5 text-[10px] font-medium text-white">
-                      当前方案
+                      当前组合
                     </span>
                   )}
                 </div>
@@ -459,9 +498,7 @@ export function BlueprintPage() {
         </div>
 
         <div className="mt-4 border-t border-[var(--of-border)] pt-4">
-          <div className="mb-2 text-xs font-semibold text-[var(--of-text)]">
-            4 项核心签收交付物
-          </div>
+          <div className="mb-2 text-xs font-semibold text-[var(--of-text)]">4 项核心签收交付物</div>
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
             {DELIVERABLES.map((item) => (
               <div

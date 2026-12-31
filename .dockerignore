@@ -1,0 +1,33 @@
+# Version control & local tooling
+.git
+.github
+.workbuddy
+.vscode
+.idea
+
+# Dependencies & build outputs
+node_modules
+**/node_modules
+dist
+**/dist
+coverage
+**/coverage
+*.map
+
+# Secrets & local env (keep .env.example)
+.env
+.env.*
+!.env.example
+
+# Databases, backups & runtime artifacts
+backups
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.enc
+**/*.sha256
+sbom.json
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

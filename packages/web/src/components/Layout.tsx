@@ -10,26 +10,22 @@ import {
   GitBranch,
   Layers,
   LayoutDashboard,
+  LogOut,
   Menu,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Settings2,
   ShieldCheck,
   Sparkles,
   Sun,
   X,
 } from 'lucide-react';
-import { SYSTEM_GROUPS, type SystemGroup } from '@omnifactory/shared';
+import { ROLE_LABELS, SYSTEM_GROUPS, type SystemGroup } from '@omnifactory/shared';
 import { usePlatform } from '../context/PlatformContext';
 import { AiDrawer } from './AiDrawer';
 
-const GROUP_ORDER: SystemGroup[] = [
-  'planning',
-  'commercial',
-  'shopfloor',
-  'logistics',
-  'quality',
-];
+const GROUP_ORDER: SystemGroup[] = ['planning', 'commercial', 'shopfloor', 'logistics', 'quality'];
 
 const PRIMARY_NAV = [
   { to: '/', label: '控制塔 Dashboard', icon: LayoutDashboard, matchExact: true },
@@ -41,6 +37,9 @@ const PRIMARY_NAV = [
 
 export function Layout({ children }: { children: ReactNode }) {
   const {
+    user,
+    appMode,
+    logout,
     config,
     governance,
     presets,
@@ -49,6 +48,7 @@ export function Layout({ children }: { children: ReactNode }) {
     loading,
     saving,
     error,
+    errorRequestId,
     theme,
     toggleTheme,
     aiDrawerOpen,
@@ -117,8 +117,22 @@ export function Layout({ children }: { children: ReactNode }) {
     governance?.warnings.filter((w) => w.severity === 'critical' || w.severity === 'warning')
       .length ?? 0;
 
+  const isAdmin = user?.role === 'admin';
+  const navItems = useMemo(
+    () =>
+      isAdmin
+        ? [...PRIMARY_NAV, { to: '/admin', label: '运维后台 Admin', icon: Settings2 }]
+        : PRIMARY_NAV,
+    [isAdmin],
+  );
+
   const toggleGroup = (g: SystemGroup) => {
     setOpenGroups((prev) => ({ ...prev, [g]: !prev[g] }));
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login', { replace: true });
   };
 
   const renderSidebarContent = (isCompact: boolean) => (
@@ -130,7 +144,7 @@ export function Layout({ children }: { children: ReactNode }) {
           onClick={() => navigate('/')}
           className="flex min-w-0 items-center gap-2.5 text-left"
         >
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-cyan-500/40 bg-cyan-500/15 text-cyan-600 dark:text-cyan-400">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-cyan-500/40 bg-cyan-500/15 text-sky-600 dark:text-cyan-400">
             <Cpu className="h-4 w-4" />
           </div>
           {!isCompact && (
@@ -184,7 +198,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <div className="flex-1 overflow-y-auto px-2.5 py-3">
         {/* Primary nav */}
         <nav className="space-y-0.5">
-          {PRIMARY_NAV.map((item) => {
+          {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = item.matchExact
               ? location.pathname === '/' || location.pathname === '/dashboard'
@@ -339,24 +353,53 @@ export function Layout({ children }: { children: ReactNode }) {
         </div>
       </div>
 
-      {/* Footer status */}
-      <div className="border-t border-[var(--of-border)] p-2.5">
+      {/* Footer status & user */}
+      <div className="space-y-2 border-t border-[var(--of-border)] p-2.5">
+        {!isCompact && user && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--of-border)] bg-[var(--of-surface)] px-2.5 py-2">
+            <div className="min-w-0">
+              <div className="truncate text-xs font-medium text-[var(--of-text)]">
+                {user.displayName}
+              </div>
+              <div className="truncate font-mono text-[10px] text-[var(--of-text-dim)]">
+                {ROLE_LABELS[user.role] ?? user.role}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="rounded-md p-1.5 text-[var(--of-text-dim)] transition-colors hover:bg-[var(--of-surface-elevated)] hover:text-rose-500"
+              title="退出登录"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
         {!isCompact ? (
           <div className="flex items-center justify-between rounded-lg bg-[var(--of-surface-elevated)] px-2.5 py-2 text-[11px]">
             <span className="flex items-center gap-1.5 text-[var(--of-text-muted)]">
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  error ? 'bg-rose-500' : saving ? 'bg-amber-400 animate-pulse' : 'bg-emerald-500'
+                  error ? 'bg-rose-500' : saving ? 'animate-pulse bg-amber-400' : 'bg-emerald-500'
                 }`}
               />
-              {error ? '连接异常' : saving ? '正在同步配置…' : 'SQLite 实时在线'}
+              {error ? '连接异常' : saving ? '正在同步配置…' : 'SQLite WAL 在线'}
             </span>
             <span className="font-mono text-[10px] text-[var(--of-text-dim)]">v1.0</span>
           </div>
         ) : (
-          <div className="flex justify-center py-1" title={error ? '连接异常' : 'SQLite 实时在线'}>
+          <div className="flex flex-col items-center gap-1.5 py-1">
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="rounded-md p-1.5 text-[var(--of-text-dim)] hover:text-rose-500"
+              title="退出登录"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
             <span
               className={`h-2 w-2 rounded-full ${error ? 'bg-rose-500' : 'bg-emerald-500'}`}
+              title={error ? '连接异常' : 'SQLite WAL 在线'}
             />
           </div>
         )}
@@ -392,7 +435,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Control Bar */}
         <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--of-border)] bg-[var(--of-surface)] px-4">
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
@@ -402,17 +445,25 @@ export function Layout({ children }: { children: ReactNode }) {
               <Menu className="h-4 w-4" />
             </button>
 
+            <span
+              className={`shrink-0 rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                appMode === 'demo'
+                  ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                  : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+              }`}
+            >
+              {appMode === 'demo' ? '演示沙箱' : '生产模式'}
+            </span>
+
             <button
               type="button"
               onClick={() => navigate('/composer')}
               className="flex min-w-0 items-center gap-2 rounded-lg border border-[var(--of-border-strong)] bg-[var(--of-surface-elevated)] px-2.5 py-1 text-xs transition-colors hover:border-[var(--of-accent-border)]"
-              title="点击切换系统组合预设"
+              title="点击查看/切换系统组合预设"
             >
               <Layers className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-cyan-400" />
               <span className="truncate font-medium">
-                {activePreset
-                  ? activePreset.name
-                  : `自定义组合 (${activeSystems.length} 套)`}
+                {activePreset ? activePreset.name : `自定义组合 (${activeSystems.length} 套)`}
               </span>
               <span className="hidden font-mono text-[10px] text-[var(--of-text-dim)] sm:inline">
                 {activeSystems.length}/16
@@ -433,7 +484,7 @@ export function Layout({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => navigate('/composer')}
-                className="hidden items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 md:flex dark:text-amber-400"
+                className="hidden items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 xl:flex dark:text-amber-400"
               >
                 <Activity className="h-3 w-3" />
                 <span>{warningCount} 项依赖提醒</span>
@@ -442,17 +493,22 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {user && (
+              <span className="hidden items-center gap-1.5 rounded-lg border border-[var(--of-border)] bg-[var(--of-surface-elevated)] px-2.5 py-1 text-[11px] text-[var(--of-text-muted)] md:flex">
+                <span className="font-medium text-[var(--of-text)]">{user.displayName}</span>
+                <span className="font-mono text-[10px] text-[var(--of-text-dim)]">
+                  {ROLE_LABELS[user.role] ?? user.role}
+                </span>
+              </span>
+            )}
+
             <button
               type="button"
               onClick={toggleTheme}
               className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--of-border)] bg-[var(--of-surface-elevated)] text-[var(--of-text-muted)] transition-colors hover:border-[var(--of-border-strong)] hover:text-[var(--of-text)]"
               title={theme === 'dark' ? '切换浅色高管视图' : '切换深色控制塔视图'}
             >
-              {theme === 'dark' ? (
-                <Sun className="h-4 w-4" />
-              ) : (
-                <Moon className="h-4 w-4" />
-              )}
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
             <button
@@ -471,8 +527,11 @@ export function Layout({ children }: { children: ReactNode }) {
 
         {/* Error Banner */}
         {error && (
-          <div className="border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-600 dark:text-rose-300">
-            API 连接提示：{error}（请确认后端服务已启动于 http://localhost:3001）
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-600 dark:text-rose-300">
+            <span>API 请求异常：{error}</span>
+            {errorRequestId && (
+              <span className="font-mono text-[10px] opacity-80">Request ID: {errorRequestId}</span>
+            )}
           </div>
         )}
 

@@ -16,12 +16,137 @@ export type SystemCode =
   | 'WCS'
   | 'LIMS';
 
-export type SystemGroup =
-  | 'planning'
-  | 'commercial'
-  | 'shopfloor'
-  | 'logistics'
-  | 'quality';
+export type SystemGroup = 'planning' | 'commercial' | 'shopfloor' | 'logistics' | 'quality';
+
+export type AppMode = 'production' | 'demo';
+
+export type UserRole = 'admin' | 'planner' | 'supervisor' | 'viewer';
+
+export interface UserProfile {
+  id: string;
+  tenantId: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  status: 'active' | 'disabled' | 'locked';
+  lockedUntil?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuthMeResponse {
+  user: UserProfile;
+  permissions: string[];
+  csrfToken: string;
+  appMode: AppMode;
+  featureFlags: Record<string, boolean>;
+}
+
+export interface ServiceAccountSummary {
+  id: string;
+  tenantId: string;
+  name: string;
+  role: UserRole;
+  scopes: string[];
+  keyPrefix: string;
+  status: 'active' | 'revoked';
+  expiresAt?: string;
+  lastUsedAt?: string;
+  createdAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  tenantId: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+  actorType: 'user' | 'service_account' | 'system';
+  action: string;
+  resourceType: string;
+  resourceId: string;
+  systemCode?: SystemCode;
+  beforeSummary?: Record<string, unknown>;
+  afterSummary?: Record<string, unknown>;
+  requestId: string;
+  ipAddress?: string;
+  result: 'success' | 'denied' | 'failed';
+  createdAt: string;
+}
+
+export type ActionProposalStatus =
+  'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'EXECUTING' | 'EXECUTED' | 'FAILED' | 'EXPIRED';
+
+export interface OutboxJob {
+  id: string;
+  tenantId: string;
+  eventId: string;
+  adapterName: string;
+  targetUrl?: string;
+  status: 'PENDING' | 'PROCESSING' | 'DELIVERED' | 'RETRY_SCHEDULED' | 'DEAD_LETTER' | 'PAUSED';
+  attemptCount: number;
+  maxAttempts: number;
+  nextRetryAt?: string;
+  lastError?: string;
+  remoteVoucherNo?: string;
+  reconciledAt?: string;
+  reconciledBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ImportValidationError {
+  row: number;
+  field: string;
+  code: string;
+  message: string;
+}
+
+export interface ImportBatch {
+  id: string;
+  tenantId: string;
+  entityType: string;
+  systemCode?: SystemCode;
+  fileName?: string;
+  status: 'STAGED' | 'VALIDATED' | 'COMMITTED' | 'ROLLED_BACK' | 'FAILED';
+  totalRows: number;
+  validRows: number;
+  errorRows: number;
+  errors: ImportValidationError[];
+  createdBy: string;
+  committedBy?: string;
+  rolledBackBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FeatureFlag {
+  key: string;
+  enabled: boolean;
+  description: string;
+  updatedBy?: string;
+  updatedAt: string;
+}
+
+export interface PaginationMeta {
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+  nextCursor?: string | null;
+}
+
+export interface ApiErrorEnvelope {
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+    requestId: string;
+  };
+  code: string;
+  message: string;
+  requestId: string;
+}
 
 export interface SystemAiSkill {
   id: string;
@@ -132,12 +257,14 @@ export interface TenantConfig {
     provider: 'builtin' | 'openai_compatible';
     baseUrl?: string;
     apiKey?: string;
+    hasApiKey?: boolean;
     model?: string;
   };
 }
 
 export interface SystemRecord {
   id: string;
+  tenantId?: string;
   systemCode: SystemCode;
   recordNo: string;
   title: string;
@@ -150,6 +277,9 @@ export interface SystemRecord {
   batchNo?: string;
   quantity?: number;
   unit?: string;
+  rowVersion?: number;
+  deletedAt?: string | null;
+  isDemo?: boolean;
   payload: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
@@ -208,6 +338,10 @@ export interface KpiMetric {
   status: 'healthy' | 'warning' | 'critical';
   requiredSystems: SystemCode[];
   formula: string;
+  formulaVersion?: string;
+  effectiveFrom?: string;
+  rawValue?: number | null;
+  dataStatus?: 'live' | 'unupdated' | 'zero_actual';
   updatedAt: string;
   drilldownCount: number;
 }
@@ -240,6 +374,34 @@ export interface AiActionCard {
   executionResult?: string;
 }
 
+export interface ActionProposal {
+  id: string;
+  tenantId: string;
+  sessionId: string;
+  proposerId: string;
+  proposerName: string;
+  title: string;
+  description: string;
+  targetSystem: SystemCode;
+  actionType: AiActionCard['actionType'];
+  riskLevel: 'low' | 'medium' | 'high';
+  payload: Record<string, unknown>;
+  payloadHash: string;
+  status: ActionProposalStatus;
+  approvedBy?: string;
+  approvedAt?: string;
+  rejectedBy?: string;
+  rejectedAt?: string;
+  rejectionReason?: string;
+  executedBy?: string;
+  executedAt?: string;
+  executionResult?: string;
+  eventId?: string;
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AiMessage {
   id: string;
   sessionId: string;
@@ -250,6 +412,9 @@ export interface AiMessage {
   focusedSystem?: SystemCode;
   reasoningSteps?: AiReasoningStep[];
   actionCards?: AiActionCard[];
+  proposals?: ActionProposal[];
+  degraded?: boolean;
+  degradeReason?: string;
   usedTools?: string[];
   createdAt: string;
 }

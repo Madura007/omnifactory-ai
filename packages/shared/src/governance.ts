@@ -109,23 +109,54 @@ interface CanonicalLinkDef {
 }
 
 const INTEGRATION_CATALOG: CanonicalLinkDef[] = [
-  { from: 'MDM', to: 'ERP', label: '黄金主数据分发', mode: 'async_event', fallbackFrom: ['PLM'], ownerNote: '统一物料/客商/组织编码' },
+  {
+    from: 'MDM',
+    to: 'ERP',
+    label: '黄金主数据分发',
+    mode: 'async_event',
+    fallbackFrom: ['PLM'],
+    ownerNote: '统一物料/客商/组织编码',
+  },
   { from: 'MDM', to: 'MES', label: '产线与物料编码', mode: 'async_event', fallbackFrom: ['ERP'] },
   { from: 'MDM', to: 'WMS', label: '条码与包装规格', mode: 'async_event', fallbackFrom: ['ERP'] },
   { from: 'PLM', to: 'ERP', label: '发布版 MBOM', mode: 'async_event' },
-  { from: 'PLM', to: 'MES', label: 'SOP 与 ECN 生效范围', mode: 'async_event', fallbackFrom: ['ERP'] },
+  {
+    from: 'PLM',
+    to: 'MES',
+    label: 'SOP 与 ECN 生效范围',
+    mode: 'async_event',
+    fallbackFrom: ['ERP'],
+  },
   { from: 'CRM', to: 'OMS', label: '成交订单移交', mode: 'async_event', fallbackTo: ['ERP'] },
   { from: 'CRM', to: 'SCM', label: '滚动销售预测', mode: 'batch_exchange', fallbackTo: ['ERP'] },
   { from: 'OMS', to: 'WMS', label: '发货波次分配', mode: 'async_event', fallbackFrom: ['ERP'] },
   { from: 'OMS', to: 'ERP', label: '核准订单与收入', mode: 'async_event', fallbackFrom: ['CRM'] },
-  { from: 'SCM', to: 'APS', label: '跨厂配额与供货日', mode: 'batch_exchange', fallbackFrom: ['ERP'] },
+  {
+    from: 'SCM',
+    to: 'APS',
+    label: '跨厂配额与供货日',
+    mode: 'batch_exchange',
+    fallbackFrom: ['ERP'],
+  },
   { from: 'ERP', to: 'APS', label: '工单需求与库存快照', mode: 'batch_exchange' },
   { from: 'APS', to: 'MES', label: '有限排程版本发布', mode: 'async_event', fallbackFrom: ['ERP'] },
   { from: 'APS', to: 'OMS', label: '动态 CTP 交期回算', mode: 'sync_query' },
   { from: 'ERP', to: 'SRM', label: '核准采购订单(PO)', mode: 'async_event' },
   { from: 'SRM', to: 'WMS', label: '预约送货单(ASN)', mode: 'async_event', fallbackFrom: ['ERP'] },
-  { from: 'MES', to: 'ERP', label: '完工入库与工时反冲', mode: 'async_event', ownerNote: '单一过账汇总凭证' },
-  { from: 'WMS', to: 'ERP', label: '库存变动过账凭证', mode: 'async_event', ownerNote: '幂等 eventId 防双记账' },
+  {
+    from: 'MES',
+    to: 'ERP',
+    label: '完工入库与工时反冲',
+    mode: 'async_event',
+    ownerNote: '单一过账汇总凭证',
+  },
+  {
+    from: 'WMS',
+    to: 'ERP',
+    label: '库存变动过账凭证',
+    mode: 'async_event',
+    ownerNote: '幂等 eventId 防双记账',
+  },
   { from: 'MES', to: 'WMS', label: '线边备料与完工移库', mode: 'async_event' },
   { from: 'WMS', to: 'WCS', label: '搬运任务指令与回执', mode: 'sync_query' },
   { from: 'WMS', to: 'QMS', label: '来料待检通知', mode: 'async_event', fallbackTo: ['ERP'] },
@@ -176,10 +207,6 @@ export function calculateCommercialQuote(selected: SystemCode[]): CommercialQuot
     bundleDiscountPct = 10;
     tier = 'Growth';
     aiMeshIncluded = true;
-  } else {
-    bundleDiscountPct = 0;
-    tier = 'Starter';
-    aiMeshIncluded = false;
   }
 
   const multiplier = (100 - bundleDiscountPct) / 100;
@@ -305,7 +332,8 @@ export function evaluateGovernance(selected: SystemCode[]): GovernanceReport {
     warnings.push({
       severity: 'critical',
       code: 'WCS_WITHOUT_WMS',
-      message: '已启用 WCS（仓储控制系统）但缺少 WMS（仓库管理系统），搬运设备将缺乏库位账务与指令来源。',
+      message:
+        '已启用 WCS（仓储控制系统）但缺少 WMS（仓库管理系统），搬运设备将缺乏库位账务与指令来源。',
       recommendedSystems: ['WMS'],
     });
   }
@@ -314,7 +342,8 @@ export function evaluateGovernance(selected: SystemCode[]): GovernanceReport {
     warnings.push({
       severity: 'warning',
       code: 'LIMS_WITHOUT_QMS',
-      message: '已启用 LIMS（实验室信息管理）但缺少 QMS（质量管理系统），检测报告无法自动驱动批次放行或冻结门禁。',
+      message:
+        '已启用 LIMS（实验室信息管理）但缺少 QMS（质量管理系统），检测报告无法自动驱动批次放行或冻结门禁。',
       recommendedSystems: ['QMS'],
     });
   }
@@ -323,7 +352,8 @@ export function evaluateGovernance(selected: SystemCode[]): GovernanceReport {
     warnings.push({
       severity: 'warning',
       code: 'APS_WITHOUT_MES',
-      message: '已启用 APS（高级计划排程）但缺少 MES（制造执行系统），排程缺乏工序报工实绩反馈，易出现“计划与执行脱节”。',
+      message:
+        '已启用 APS（高级计划排程）但缺少 MES（制造执行系统），排程缺乏工序报工实绩反馈，易出现“计划与执行脱节”。',
       recommendedSystems: ['MES'],
     });
   }
@@ -408,7 +438,8 @@ export function evaluateGovernance(selected: SystemCode[]): GovernanceReport {
   const sotScore = (primaryOwnedCount / sotRules.length) * 35;
   const criticalCount = warnings.filter((w) => w.severity === 'critical').length;
   const warningCount = warnings.filter((w) => w.severity === 'warning').length;
-  const hygieneScore = unique.length === 0 ? 0 : Math.max(0, 20 - criticalCount * 8 - warningCount * 3);
+  const hygieneScore =
+    unique.length === 0 ? 0 : Math.max(0, 20 - criticalCount * 8 - warningCount * 3);
   const maturityScore = Math.min(100, Math.round(coverageScore + sotScore + hygieneScore));
 
   return {

@@ -1,5 +1,6 @@
+import type { AppMode, LineageEdge, SystemCode, SystemRecord, UserRole } from '@omnifactory/shared';
+import { hashPassword } from '../auth/password.js';
 import type { AppDatabase } from './database.js';
-import type { LineageEdge, SystemCode, SystemRecord } from '@omnifactory/shared';
 
 type SeedRecord = Omit<SystemRecord, 'id' | 'createdAt' | 'updatedAt'> & { id: string };
 
@@ -18,6 +19,7 @@ const SEED_RECORDS: SeedRecord[] = [
     version: 'v2.0',
     quantity: 100,
     unit: '台',
+    isDemo: true,
     payload: {
       customerCode: 'CUS-HD-001',
       customerName: '华东精密装备有限公司',
@@ -35,6 +37,7 @@ const SEED_RECORDS: SeedRecord[] = [
     stepIndex: 3,
     priority: 'high',
     owner: '陈思远',
+    isDemo: true,
     payload: {
       tier: 'KA-战略级',
       creditLimitCny: 8000000,
@@ -56,6 +59,7 @@ const SEED_RECORDS: SeedRecord[] = [
     version: 'v3',
     quantity: 100,
     unit: '台',
+    isDemo: true,
     payload: {
       batchASplitQty: 30,
       batchBSplitQty: 70,
@@ -78,6 +82,7 @@ const SEED_RECORDS: SeedRecord[] = [
     dueDate: '2026-04-30',
     quantity: 100,
     unit: '台',
+    isDemo: true,
     payload: {
       customerCode: 'CUS-HD-001',
       customerName: '华东精密装备有限公司',
@@ -103,6 +108,7 @@ const SEED_RECORDS: SeedRecord[] = [
     dueDate: '2026-05-08',
     quantity: 20,
     unit: '台',
+    isDemo: true,
     payload: {
       customerName: '南方自动化股份',
       spec: 'SERVO-B v2.0',
@@ -122,6 +128,7 @@ const SEED_RECORDS: SeedRecord[] = [
     dueDate: '2026-04-10',
     quantity: 15,
     unit: '台',
+    isDemo: true,
     payload: {
       customerName: '星科机器人',
       shippedQty: 15,
@@ -144,6 +151,7 @@ const SEED_RECORDS: SeedRecord[] = [
     version: 'v1.0',
     quantity: 30,
     unit: '套',
+    isDemo: true,
     payload: {
       controllerPart: 'CTRL-A-V1',
       firmware: 'FW-1.8.4',
@@ -167,6 +175,7 @@ const SEED_RECORDS: SeedRecord[] = [
     version: 'v2.0',
     quantity: 70,
     unit: '套',
+    isDemo: true,
     payload: {
       controllerPart: 'CTRL-B-V2',
       firmware: 'FW-2.4.0',
@@ -191,6 +200,7 @@ const SEED_RECORDS: SeedRecord[] = [
     owner: '李工',
     dueDate: '2026-04-18',
     version: 'v2.0',
+    isDemo: true,
     payload: {
       fromVersion: 'BOM-SERVO-A (v1.0)',
       toVersion: 'BOM-SERVO-B (v2.0)',
@@ -214,6 +224,7 @@ const SEED_RECORDS: SeedRecord[] = [
     dueDate: '2026-04-22',
     quantity: 70,
     unit: '件',
+    isDemo: true,
     payload: {
       grossDemand: 100,
       usableAStock: 30,
@@ -236,6 +247,7 @@ const SEED_RECORDS: SeedRecord[] = [
     dueDate: '2026-04-21',
     quantity: 70,
     unit: '件',
+    isDemo: true,
     payload: {
       supplierCode: 'SUP-HK-001',
       supplierName: '宏科电子科技',
@@ -260,6 +272,7 @@ const SEED_RECORDS: SeedRecord[] = [
     version: 'BOM-SERVO-B v2.0',
     quantity: 70,
     unit: '台',
+    isDemo: true,
     payload: {
       linkedMesWo: 'WO-70',
       costCenter: 'CC-ASM-01',
@@ -276,6 +289,7 @@ const SEED_RECORDS: SeedRecord[] = [
     stepIndex: 4,
     priority: 'normal',
     owner: '陈财务',
+    isDemo: true,
     payload: {
       voucherNo: 'VOU-2026-8841',
       debitWipCny: 1124500,
@@ -299,6 +313,7 @@ const SEED_RECORDS: SeedRecord[] = [
     batchNo: 'RM-CTRL-202604A',
     quantity: 50,
     unit: '件',
+    isDemo: true,
     payload: {
       supplierCode: 'SUP-HK-001',
       supplierName: '宏科电子科技',
@@ -320,6 +335,7 @@ const SEED_RECORDS: SeedRecord[] = [
     dueDate: '2026-04-25',
     quantity: 20,
     unit: '件',
+    isDemo: true,
     payload: {
       supplierCode: 'SUP-HK-001',
       supplierName: '宏科电子科技',
@@ -340,6 +356,7 @@ const SEED_RECORDS: SeedRecord[] = [
     stepIndex: 4,
     priority: 'normal',
     owner: '赵雪',
+    isDemo: true,
     payload: {
       score: 91.5,
       onTimeRatePct: 86.4,
@@ -362,6 +379,7 @@ const SEED_RECORDS: SeedRecord[] = [
     dueDate: '2026-04-20',
     quantity: 20,
     unit: '件',
+    isDemo: true,
     payload: {
       fromPlant: '华南深圳工厂',
       toPlant: '华东苏州示范厂',
@@ -381,6 +399,7 @@ const SEED_RECORDS: SeedRecord[] = [
     stepIndex: 4,
     priority: 'normal',
     owner: '何总监',
+    isDemo: true,
     payload: {
       totalDemandUnits: 195,
       plantEastCapacity: 130,
@@ -402,6 +421,7 @@ const SEED_RECORDS: SeedRecord[] = [
     owner: '吴排程',
     dueDate: '2026-04-28',
     version: 'V3.2',
+    isDemo: true,
     payload: {
       resources: [
         { code: 'CNC-04', name: '五轴加工中心 CNC-04', utilizationPct: 96, status: 'bottleneck', tempC: 78.4 },
@@ -423,6 +443,7 @@ const SEED_RECORDS: SeedRecord[] = [
     stepIndex: 3,
     priority: 'high',
     owner: '吴排程',
+    isDemo: true,
     payload: {
       baselineCompletion: '2026-04-30 18:00',
       optimizedCompletion: '2026-04-28 14:00',
@@ -447,6 +468,7 @@ const SEED_RECORDS: SeedRecord[] = [
     batchNo: 'PB-SERVO-202604',
     quantity: 70,
     unit: '台',
+    isDemo: true,
     payload: {
       progressPct: 40,
       completedQty: 28,
@@ -473,6 +495,7 @@ const SEED_RECORDS: SeedRecord[] = [
     batchNo: 'PB-SERVO-202603A',
     quantity: 30,
     unit: '台',
+    isDemo: true,
     payload: {
       progressPct: 100,
       completedQty: 30,
@@ -496,6 +519,7 @@ const SEED_RECORDS: SeedRecord[] = [
     batchNo: 'PB-SERVO-202603H',
     quantity: 5,
     unit: '台',
+    isDemo: true,
     payload: {
       progressPct: 85,
       completedQty: 5,
@@ -519,6 +543,7 @@ const SEED_RECORDS: SeedRecord[] = [
     batchNo: 'PB-SERVO-202603A',
     quantity: 35,
     unit: '台',
+    isDemo: true,
     payload: {
       binCode: 'A-01-03',
       bookQty: 35,
@@ -542,6 +567,7 @@ const SEED_RECORDS: SeedRecord[] = [
     batchNo: 'RM-CTRL-202604A',
     quantity: 50,
     unit: '件',
+    isDemo: true,
     payload: {
       binCode: 'B-02-01',
       bookQty: 50,
@@ -565,6 +591,7 @@ const SEED_RECORDS: SeedRecord[] = [
     batchNo: 'RM-CTRL-202604A',
     quantity: 50,
     unit: '件',
+    isDemo: true,
     payload: {
       binCode: 'B-02-01 -> ASM-01',
       requestedQty: 70,
@@ -584,6 +611,7 @@ const SEED_RECORDS: SeedRecord[] = [
     owner: '郭仓管',
     quantity: 140,
     unit: '套',
+    isDemo: true,
     payload: {
       binCode: 'C-04-02',
       bookQty: 140,
@@ -606,6 +634,7 @@ const SEED_RECORDS: SeedRecord[] = [
     batchNo: 'RM-CTRL-202604A',
     quantity: 50,
     unit: '件',
+    isDemo: true,
     payload: {
       inspectedQty: 50,
       passQty: 50,
@@ -628,6 +657,7 @@ const SEED_RECORDS: SeedRecord[] = [
     batchNo: 'PB-SERVO-202603H',
     quantity: 5,
     unit: '台',
+    isDemo: true,
     payload: {
       inspectedQty: 5,
       passQty: 0,
@@ -648,6 +678,7 @@ const SEED_RECORDS: SeedRecord[] = [
     priority: 'high',
     owner: '钱质检',
     dueDate: '2026-04-24',
+    isDemo: true,
     payload: {
       rootCause: '冷却泵滤网轻度堵塞导致高负荷切削温升偏高',
       linkedEquipment: 'EQ-CNC-04',
@@ -670,6 +701,7 @@ const SEED_RECORDS: SeedRecord[] = [
     batchNo: 'PB-SERVO-202603H',
     quantity: 5,
     unit: '台',
+    isDemo: true,
     payload: {
       testMethod: 'IEC-61800-5-1 耐压测试(2.5kV/60s)',
       preliminaryValue: '2.5kV 泄漏电流 0.82mA（标准 < 1.5mA）',
@@ -688,6 +720,7 @@ const SEED_RECORDS: SeedRecord[] = [
     priority: 'normal',
     owner: '郑化验',
     batchNo: 'RM-CTRL-202604A',
+    isDemo: true,
     payload: {
       testMethod: 'GB/T 17626.2 ESD ±15kV',
       result: 'PASS',
@@ -706,6 +739,7 @@ const SEED_RECORDS: SeedRecord[] = [
     stepIndex: 3,
     priority: 'critical',
     owner: '自动数采网关',
+    isDemo: true,
     payload: {
       equipmentCode: 'EQ-CNC-04',
       metric: 'spindle_temp_c',
@@ -751,6 +785,7 @@ const SEED_RECORDS: SeedRecord[] = [
     stepIndex: 2,
     priority: 'normal',
     owner: '自动数采网关',
+    isDemo: true,
     payload: {
       equipmentCode: 'ASM-01',
       cycleTimeSec: 46.8,
@@ -769,6 +804,7 @@ const SEED_RECORDS: SeedRecord[] = [
     stepIndex: 2,
     priority: 'normal',
     owner: '自动数采网关',
+    isDemo: true,
     payload: {
       temperatureC: 22.6,
       humidityPct: 46.2,
@@ -788,6 +824,7 @@ const SEED_RECORDS: SeedRecord[] = [
     stepIndex: 2,
     priority: 'critical',
     owner: '徐设备',
+    isDemo: true,
     payload: {
       assetClass: 'A类核心加工设备',
       runningHours: 4820,
@@ -809,6 +846,7 @@ const SEED_RECORDS: SeedRecord[] = [
     priority: 'high',
     owner: '徐设备',
     dueDate: '2026-04-20',
+    isDemo: true,
     payload: {
       equipmentCode: 'EQ-CNC-04',
       estimatedDowntimeMin: 90,
@@ -827,6 +865,7 @@ const SEED_RECORDS: SeedRecord[] = [
     owner: '徐设备',
     quantity: 3,
     unit: '台',
+    isDemo: true,
     payload: {
       safetyStock: 2,
       binCode: 'MRO-02-05',
@@ -847,6 +886,7 @@ const SEED_RECORDS: SeedRecord[] = [
     dueDate: '2026-04-19',
     quantity: 30,
     unit: '台',
+    isDemo: true,
     payload: {
       carrier: '顺丰重货专车',
       vehicleNo: '苏E·8921F',
@@ -869,6 +909,7 @@ const SEED_RECORDS: SeedRecord[] = [
     dueDate: '2026-04-29',
     quantity: 70,
     unit: '台',
+    isDemo: true,
     payload: {
       carrier: '顺丰重货专车',
       sourceOrder: 'SO-2026-100',
@@ -885,6 +926,7 @@ const SEED_RECORDS: SeedRecord[] = [
     stepIndex: 4,
     priority: 'normal',
     owner: '韩调度',
+    isDemo: true,
     payload: {
       onTimeRatePct: 97.2,
       damageRatePct: 0.08,
@@ -906,6 +948,7 @@ const SEED_RECORDS: SeedRecord[] = [
     batchNo: 'RM-CTRL-202604A',
     quantity: 2,
     unit: '托盘',
+    isDemo: true,
     payload: {
       fromBin: 'B-02-01',
       toStation: 'ASM-01',
@@ -923,6 +966,7 @@ const SEED_RECORDS: SeedRecord[] = [
     stepIndex: 2,
     priority: 'normal',
     owner: '自动化调度器',
+    isDemo: true,
     payload: {
       batteryPct: 82,
       speedMs: 1.2,
@@ -939,6 +983,7 @@ const SEED_RECORDS: SeedRecord[] = [
     stepIndex: 3,
     priority: 'normal',
     owner: '自动化调度器',
+    isDemo: true,
     payload: {
       handoverSuccessRatePct: 99.6,
       throughputPalletsPerHr: 42,
@@ -957,6 +1002,7 @@ const SEED_RECORDS: SeedRecord[] = [
     priority: 'high',
     owner: '宋主数据',
     version: 'v2.0',
+    isDemo: true,
     payload: {
       goldenCode: 'MAT-SERVO-100',
       syncedSystems: ['ERP', 'PLM', 'MES', 'WMS', 'QMS', 'OMS', 'APS'],
@@ -974,6 +1020,7 @@ const SEED_RECORDS: SeedRecord[] = [
     priority: 'high',
     owner: '宋主数据',
     version: 'v2.0',
+    isDemo: true,
     payload: {
       goldenCode: 'MAT-CTRL-B',
       uom: '件',
@@ -992,6 +1039,7 @@ const SEED_RECORDS: SeedRecord[] = [
     priority: 'normal',
     owner: '宋主数据',
     version: 'v1.2',
+    isDemo: true,
     payload: {
       goldenCode: 'CUS-HD-001',
       taxId: '91320594MA1X00001K',
@@ -1311,20 +1359,71 @@ const SEED_LINEAGE: LineageEdge[] = [
   },
 ];
 
-export function seedDatabase(db: AppDatabase): void {
+const DEMO_USERS: Array<{
+  username: string;
+  displayName: string;
+  password: string;
+  role: UserRole;
+}> = [
+  { username: 'admin', displayName: '系统管理员', password: 'Admin@123456', role: 'admin' },
+  { username: 'planner', displayName: '计划主管', password: 'Planner@123456', role: 'planner' },
+  { username: 'supervisor', displayName: '车间主管', password: 'Super@123456', role: 'supervisor' },
+  { username: 'viewer', displayName: '观察员', password: 'Viewer@123456', role: 'viewer' },
+];
+
+export function ensureBootstrapAdmin(db: AppDatabase, adminPassword?: string): void {
+  if (!adminPassword) return;
+  const existing = db.getUserByUsername('admin');
+  if (existing) return;
+  db.createUser({
+    username: 'admin',
+    displayName: '系统管理员',
+    passwordHash: hashPassword(adminPassword),
+    role: 'admin',
+    status: 'active',
+  });
+}
+
+export function seedDemoUsers(db: AppDatabase): void {
+  for (const u of DEMO_USERS) {
+    if (!db.getUserByUsername(u.username)) {
+      db.createUser({
+        username: u.username,
+        displayName: u.displayName,
+        passwordHash: hashPassword(u.password),
+        role: u.role,
+        status: 'active',
+      });
+    }
+  }
+}
+
+export function seedDatabase(
+  db: AppDatabase,
+  options: { appMode?: AppMode; forceDemo?: boolean; bootstrapAdminPassword?: string } = {},
+): void {
+  const mode = options.appMode ?? db.appMode;
+
+  if (mode === 'production' && !options.forceDemo) {
+    ensureBootstrapAdmin(db, options.bootstrapAdminPassword ?? process.env.BOOTSTRAP_ADMIN_PASSWORD);
+    return;
+  }
+
+  seedDemoUsers(db);
+
   const row = db.raw.prepare('SELECT COUNT(*) AS cnt FROM system_records').get();
   const count = Number(row?.cnt ?? 0);
   if (count > 0) return;
 
-  for (const rec of SEED_RECORDS) {
-    db.createRecord(rec);
-  }
-
-  for (const evt of SEED_EVENTS) {
-    db.saveEvent(evt);
-  }
-
-  for (const edge of SEED_LINEAGE) {
-    db.addLineageEdge(edge);
-  }
+  db.withTransaction(() => {
+    for (const rec of SEED_RECORDS) {
+      db.createRecord({ ...rec, isDemo: true });
+    }
+    for (const evt of SEED_EVENTS) {
+      db.saveEvent(evt);
+    }
+    for (const edge of SEED_LINEAGE) {
+      db.addLineageEdge(edge);
+    }
+  });
 }

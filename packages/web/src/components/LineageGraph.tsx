@@ -192,7 +192,7 @@ export function LineageGraph({
         <GitCommitHorizontal className="mb-2 h-8 w-8 text-slate-400" />
         <p className="text-sm font-medium text-slate-700 dark:text-slate-300">未找到匹配的追溯节点</p>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          试试搜索 <span className="font-mono">RM-CTRL-202604A</span>、<span className="font-mono">WO-70</span> 或 <span className="font-mono">SN-7001</span>
+          请输入物料批次、工单号、序列号、质检单号或发运单号发起正反向穿透追溯
         </p>
       </div>
     );

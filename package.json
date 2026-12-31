@@ -9,16 +9,30 @@
     "packages/web"
   ],
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.5.0"
   },
   "scripts": {
     "build": "npm run build -w @omnifactory/shared && npm run build -w @omnifactory/server && npm run build -w @omnifactory/web",
     "typecheck": "npm run typecheck -w @omnifactory/shared && npm run typecheck -w @omnifactory/server && npm run typecheck -w @omnifactory/web",
     "test": "npm run test -w @omnifactory/shared && npm run test -w @omnifactory/server",
+    "lint": "eslint packages/*/src",
+    "format:check": "prettier --check \"packages/*/src/**/*.{ts,tsx}\"",
+    "migrate": "npm run migrate -w @omnifactory/server",
+    "backup": "node scripts/backup-db.mjs",
+    "restore": "node scripts/restore-db.mjs",
+    "benchmark": "node scripts/benchmark.mjs",
+    "start:worker": "npm run start:worker -w @omnifactory/server",
+    "start:scheduler": "npm run start:scheduler -w @omnifactory/server",
     "dev:server": "npm run dev -w @omnifactory/server",
     "dev:web": "npm run dev -w @omnifactory/web",
     "dev": "node -e \"const { spawn } = require('node:child_process'); const opts = { stdio: 'inherit', shell: true }; const s = spawn('npm run dev -w @omnifactory/server', opts); const w = spawn('npm run dev -w @omnifactory/web', opts); const stop = () => { s.kill(); w.kill(); process.exit(0); }; process.on('SIGINT', stop); process.on('SIGTERM', stop);\"",
     "start": "npm run start -w @omnifactory/server"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "typescript-eslint": "^8.79.0"
+  }
 }

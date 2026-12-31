@@ -28,6 +28,16 @@ export interface LineageTraceResult {
   };
 }
 
+export function recordWorkflowLineageEdge(
+  db: AppDatabase,
+  edge: Omit<LineageEdge, 'id' | 'timestamp'> & { timestamp?: string; tenantId?: string },
+): LineageEdge {
+  return db.addLineageEdge({
+    ...edge,
+    timestamp: edge.timestamp ?? new Date().toISOString(),
+  });
+}
+
 export function traceLineage(db: AppDatabase, rawQuery: string): LineageTraceResult {
   const query = rawQuery.trim();
   const allEdges = db.listLineageEdges();
@@ -40,7 +50,7 @@ export function traceLineage(db: AppDatabase, rawQuery: string): LineageTraceRes
       backwardEdges: [],
       nodes: [],
       edges: [],
-      impactSummary: '请输入批次号、工单号、序列号或订单号（如 RM-CTRL-202604A、WO-70、SN-7001、T-30、SO-2026-100）。',
+      impactSummary: '请输入批次号、工单号、序列号或订单号进行正反向谱系穿透查询。',
       stats: {
         upstreamCount: 0,
         downstreamCount: 0,
@@ -53,7 +63,10 @@ export function traceLineage(db: AppDatabase, rawQuery: string): LineageTraceRes
   }
 
   const needle = query.toLowerCase();
-  const nodeMeta = new Map<string, { id: string; label: string; type: LineageNodeType; system: SystemCode }>();
+  const nodeMeta = new Map<
+    string,
+    { id: string; label: string; type: LineageNodeType; system: SystemCode }
+  >();
   const outgoing = new Map<string, LineageEdge[]>();
   const incoming = new Map<string, LineageEdge[]>();
 
@@ -108,7 +121,7 @@ export function traceLineage(db: AppDatabase, rawQuery: string): LineageTraceRes
       backwardEdges: [],
       nodes: [],
       edges: [],
-      impactSummary: `未在谱系图中找到与 "${query}" 匹配的节点。可尝试查询 RM-CTRL-202604A、WO-70、SN-7001、FQC-HOLD-5、T-30 或 SO-2026-100。`,
+      impactSummary: `未在谱系图中找到与 "${query}" 匹配的节点。`,
       stats: {
         upstreamCount: 0,
         downstreamCount: 0,
@@ -128,10 +141,12 @@ export function traceLineage(db: AppDatabase, rawQuery: string): LineageTraceRes
     roleMap.set(id, 'matched');
   }
 
-  // Forward BFS (downstream impact)
   const forwardEdgeIds = new Set<string>();
   const forwardEdges: LineageEdge[] = [];
-  const fQueue: Array<{ id: string; depth: number }> = Array.from(matchedIds).map((id) => ({ id, depth: 0 }));
+  const fQueue: Array<{ id: string; depth: number }> = Array.from(matchedIds).map((id) => ({
+    id,
+    depth: 0,
+  }));
   const fVisited = new Set<string>(matchedIds);
 
   while (fQueue.length > 0) {
@@ -153,10 +168,12 @@ export function traceLineage(db: AppDatabase, rawQuery: string): LineageTraceRes
     }
   }
 
-  // Backward BFS (upstream root source)
   const backwardEdgeIds = new Set<string>();
   const backwardEdges: LineageEdge[] = [];
-  const bQueue: Array<{ id: string; depth: number }> = Array.from(matchedIds).map((id) => ({ id, depth: 0 }));
+  const bQueue: Array<{ id: string; depth: number }> = Array.from(matchedIds).map((id) => ({
+    id,
+    depth: 0,
+  }));
   const bVisited = new Set<string>(matchedIds);
 
   while (bQueue.length > 0) {
@@ -178,7 +195,6 @@ export function traceLineage(db: AppDatabase, rawQuery: string): LineageTraceRes
     }
   }
 
-  // Combine unique edges preserving order
   const edgeMap = new Map<string, LineageEdge>();
   for (const e of [...backwardEdges, ...forwardEdges]) {
     edgeMap.set(e.id, e);
@@ -228,7 +244,7 @@ export function traceLineage(db: AppDatabase, rawQuery: string): LineageTraceRes
     backwardEdges,
     nodes,
     edges,
-    impactSummary: summaryParts.join('；') + '。',
+    impactSummary: `${summaryParts.join('；')}。`,
     stats: {
       upstreamCount: upstreamNodes.length,
       downstreamCount: downstreamNodes.length,

@@ -1,64 +1,40 @@
-import { SYSTEM_MAP, type AiActionCard, type IntegrationEvent, type SystemCode, type SystemRecord } from '@omnifactory/shared';
+import {
+  SYSTEM_MAP,
+  type ActionProposal,
+  type IntegrationEvent,
+  type SystemCode,
+  type SystemRecord,
+} from '@omnifactory/shared';
 import type { AppDatabase } from '../db/database.js';
+import { recordAudit } from '../services/auditService.js';
 import type { EventBus } from '../services/eventBus.js';
 
-export interface ActionExecutionResult {
+export interface ExecutionActor {
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+  actorType: 'user' | 'service_account' | 'system';
+  tenantId: string;
+  requestId: string;
+  ipAddress?: string;
+}
+
+export interface ActionExecutionOutcome {
   success: boolean;
+  httpStatus: number;
+  code?: string;
   result: string;
+  proposal?: ActionProposal;
   event?: IntegrationEvent;
   updatedRecord?: SystemRecord;
   createdRecord?: SystemRecord;
+  idempotentReplay?: boolean;
 }
 
 function makeEventId(prefix: string, docRef: string): string {
   const cleanRef = docRef.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || 'DOC';
   const suffix = `${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 900 + 100)}`;
   return `${prefix}-${cleanRef}-${suffix}`;
-}
-
-function findTargetRecord(
-  db: AppDatabase,
-  systemCode: SystemCode,
-  payload: Record<string, unknown>,
-  fallbackSystems: SystemCode[] = [],
-): SystemRecord | null {
-  const recordId = typeof payload.recordId === 'string' ? payload.recordId.trim() : '';
-  if (recordId) {
-    const byId = db.getRecord(recordId);
-    if (byId) return byId;
-  }
-
-  const recordNo = typeof payload.recordNo === 'string' ? payload.recordNo.trim() : '';
-  const batchNo = typeof payload.batchNo === 'string' ? payload.batchNo.trim() : '';
-  const searchKey = recordNo || batchNo;
-
-  const candidates = [systemCode, ...fallbackSystems.filter((s) => s !== systemCode)];
-  for (const code of candidates) {
-    const list = db.listRecords(code);
-    if (recordNo) {
-      const exact = list.find((r) => r.recordNo.toLowerCase() === recordNo.toLowerCase());
-      if (exact) return exact;
-      const partial = list.find(
-        (r) =>
-          r.recordNo.toLowerCase().includes(recordNo.toLowerCase()) ||
-          r.title.toLowerCase().includes(recordNo.toLowerCase()),
-      );
-      if (partial) return partial;
-    }
-    if (batchNo) {
-      const byBatch = list.find(
-        (r) =>
-          (r.batchNo && r.batchNo.toLowerCase().includes(batchNo.toLowerCase())) ||
-          r.recordNo.toLowerCase().includes(batchNo.toLowerCase()),
-      );
-      if (byBatch) return byBatch;
-    }
-    if (!searchKey && list.length > 0) {
-      return list[0];
-    }
-  }
-
-  return null;
 }
 
 function getValidSystemCode(raw: unknown, fallback: SystemCode): SystemCode {
@@ -68,40 +44,183 @@ function getValidSystemCode(raw: unknown, fallback: SystemCode): SystemCode {
   return fallback;
 }
 
-export function executeActionCard(
+/**
+ * Resolves a target record strictly by explicit recordId, recordNo, or batchNo.
+ * NEVER falls back to list[0]!
+ */
+function resolveExplicitTargetRecord(
   db: AppDatabase,
-  eventBus: EventBus,
-  card: AiActionCard,
-): ActionExecutionResult {
-  const nowIso = new Date().toISOString();
-  const payload = card.payload ?? {};
+  systemCode: SystemCode,
+  payload: Record<string, unknown>,
+  tenantId: string,
+): { record: SystemRecord | null; missingIdentifier: boolean } {
+  const recordId = typeof payload.recordId === 'string' ? payload.recordId.trim() : '';
+  const recordNo = typeof payload.recordNo === 'string' ? payload.recordNo.trim() : '';
+  const batchNo = typeof payload.batchNo === 'string' ? payload.batchNo.trim() : '';
 
-  if (!card || !card.actionType || !card.targetSystem || !(card.targetSystem in SYSTEM_MAP)) {
-    return {
-      success: false,
-      result: '无效的动作卡参数：缺少合法的 targetSystem 或 actionType。',
-    };
+  if (!recordId && !recordNo && !batchNo) {
+    return { record: null, missingIdentifier: true };
   }
 
-  db.raw.exec('BEGIN IMMEDIATE');
-  try {
-    let output: ActionExecutionResult;
+  if (recordId) {
+    const rec = db.getRecord(recordId);
+    if (rec && !rec.deletedAt && (!rec.tenantId || rec.tenantId === tenantId)) {
+      return { record: rec, missingIdentifier: false };
+    }
+  }
 
-    switch (card.actionType) {
+  if (recordNo) {
+    const byNo = db.getRecordByNo(systemCode, recordNo, tenantId);
+    if (byNo && !byNo.deletedAt) {
+      return { record: byNo, missingIdentifier: false };
+    }
+  }
+
+  if (batchNo) {
+    const list = db.listRecords(systemCode, { tenantId }).filter((r) => !r.deletedAt);
+    const matched = list.find(
+      (r) =>
+        (r.batchNo && r.batchNo.toLowerCase() === batchNo.toLowerCase()) ||
+        r.recordNo.toLowerCase() === batchNo.toLowerCase(),
+    );
+    if (matched) {
+      return { record: matched, missingIdentifier: false };
+    }
+  }
+
+  return { record: null, missingIdentifier: false };
+}
+
+function fail(
+  httpStatus: number,
+  code: string,
+  result: string,
+  proposal?: ActionProposal,
+): ActionExecutionOutcome {
+  return {
+    success: false,
+    httpStatus,
+    code,
+    result,
+    ...(proposal ? { proposal } : {}),
+  };
+}
+
+/**
+ * Executes a server-persisted, approved ActionProposal inside one atomic SQLite transaction.
+ * Rejects forged/missing proposals, unapproved proposals, expired proposals,
+ * disabled target systems, missing dual approval on high-risk actions, and empty targets.
+ */
+export function executeApprovedProposal(
+  db: AppDatabase,
+  eventBus: EventBus,
+  cardId: string,
+  actor: ExecutionActor,
+): ActionExecutionOutcome {
+  const cleanId = cardId.trim();
+  if (!cleanId) {
+    return fail(400, 'PROPOSAL_ID_REQUIRED', '缺少必需的 cardId 参数。');
+  }
+
+  return db.withTransaction(() => {
+    const proposal = db.getActionProposal(cleanId, actor.tenantId);
+    if (!proposal) {
+      return fail(404, 'PROPOSAL_NOT_FOUND', `未找到服务端动作提案: ${cleanId}`);
+    }
+
+    // 2. Strict idempotency: already executed -> return original stored result with ZERO side effects
+    if (proposal.status === 'EXECUTED') {
+      const priorEvent = proposal.eventId ? db.getEventByEventId(proposal.eventId) ?? undefined : undefined;
+      return {
+        success: true,
+        httpStatus: 200,
+        result: proposal.executionResult ?? '该提案已完成执行（幂等返回首次结果）。',
+        proposal,
+        event: priorEvent,
+        idempotentReplay: true,
+      };
+    }
+
+    // 3. Expiry check
+    const now = new Date();
+    const nowIso = now.toISOString();
+    if (proposal.expiresAt && new Date(proposal.expiresAt).getTime() < now.getTime()) {
+      const expired = db.updateActionProposal(proposal.id, { status: 'EXPIRED' }) ?? proposal;
+      db.addApprovalLog({
+        tenantId: actor.tenantId,
+        proposalId: proposal.id,
+        actorId: actor.actorId,
+        actorName: actor.actorName,
+        actorRole: actor.actorRole,
+        decision: 'EXPIRED',
+        reason: '提案已超过有效期',
+      });
+      return fail(409, 'PROPOSAL_EXPIRED', `提案 ${proposal.id} 已过期，无法执行。`, expired);
+    }
+
+    // 4. Approval gate
+    if (proposal.status !== 'APPROVED') {
+      return fail(
+        409,
+        'PROPOSAL_NOT_APPROVED',
+        `提案 ${proposal.id} 当前状态为 ${proposal.status}，必须先经批准(APPROVED)后方可执行。`,
+        proposal,
+      );
+    }
+
+    // 5. Target system must be active
+    const tenantConfig = db.getTenantConfig(actor.tenantId);
+    if (!tenantConfig.selectedSystems.includes(proposal.targetSystem)) {
+      return fail(
+        403,
+        'SYSTEM_DISABLED',
+        `目标系统 ${proposal.targetSystem} 当前未启用，拒绝执行提案。`,
+        proposal,
+      );
+    }
+
+    // 6. Dual-control check for high-risk proposals
+    if (
+      proposal.riskLevel === 'high' &&
+      (!proposal.approvedBy || proposal.approvedBy === proposal.proposerId)
+    ) {
+      return fail(
+        403,
+        'DUAL_APPROVAL_REQUIRED',
+        '高风险动作提案必须由不同于发起人的审批人复核批准后方可执行。',
+        proposal,
+      );
+    }
+
+    const payload = proposal.payload ?? {};
+    let resultMessage: string;
+    let updatedRecord: SystemRecord | undefined;
+    let createdRecord: SystemRecord | undefined;
+    let emittedEvent: IntegrationEvent | undefined;
+    let beforeSummary: Record<string, unknown> | undefined;
+    let afterSummary: Record<string, unknown> | undefined;
+    let resourceId: string;
+
+    switch (proposal.actionType) {
       case 'update_status': {
-        const target = findTargetRecord(db, card.targetSystem, payload);
-        if (!target) {
-          output = {
-            success: false,
-            result: `未在 ${card.targetSystem} 中找到匹配的目标单据（${String(payload.recordNo ?? payload.recordId ?? '未指定')}）。`,
-          };
-          break;
+        const { record: target, missingIdentifier } = resolveExplicitTargetRecord(
+          db,
+          proposal.targetSystem,
+          payload,
+          actor.tenantId,
+        );
+        if (missingIdentifier) {
+          return fail(400, 'TARGET_REQUIRED', 'update_status 必须提供明确的 recordId/recordNo/batchNo。', proposal);
         }
+        if (!target) {
+          return fail(404, 'TARGET_NOT_FOUND', `在 ${proposal.targetSystem} 中未找到目标单据。`, proposal);
+        }
+
         const nextStatus =
           typeof payload.newStatus === 'string' && payload.newStatus.trim()
-            ? payload.newStatus.trim()
+            ? payload.newStatus.trim().slice(0, 64)
             : typeof payload.status === 'string' && payload.status.trim()
-              ? payload.status.trim()
+              ? payload.status.trim().slice(0, 64)
               : target.status;
 
         const nextStep =
@@ -111,34 +230,37 @@ export function executeActionCard(
               ? Math.min(4, target.stepIndex + 1)
               : target.stepIndex;
 
-        const patchPayload =
-          payload.payloadPatch && typeof payload.payloadPatch === 'object'
-            ? (payload.payloadPatch as Record<string, unknown>)
-            : {};
+        const allowedPriorities = new Set(['low', 'normal', 'high', 'critical']);
+        const nextPriority =
+          typeof payload.priority === 'string' && allowedPriorities.has(payload.priority)
+            ? (payload.priority as SystemRecord['priority'])
+            : target.priority;
 
-        const updated = db.updateRecord(target.id, {
-          status: nextStatus,
-          stepIndex: nextStep,
-          ...(typeof payload.priority === 'string'
-            ? { priority: payload.priority as SystemRecord['priority'] }
-            : {}),
-          payload: {
-            ...target.payload,
-            ...patchPayload,
-            lastAiActionId: card.id,
-            lastAiActionAt: nowIso,
-            ...(typeof payload.note === 'string' ? { aiNote: payload.note } : {}),
-          },
-        });
+        beforeSummary = { status: target.status, stepIndex: target.stepIndex, priority: target.priority };
+        updatedRecord =
+          db.updateRecord(target.id, {
+            status: nextStatus,
+            stepIndex: nextStep,
+            priority: nextPriority,
+            payload: {
+              ...target.payload,
+              lastProposalId: proposal.id,
+              lastActionAt: nowIso,
+              ...(typeof payload.note === 'string' ? { aiNote: payload.note.slice(0, 300) } : {}),
+            },
+          }) ?? undefined;
+
+        afterSummary = { status: nextStatus, stepIndex: nextStep, priority: nextPriority };
+        resourceId = target.id;
 
         const emitted = eventBus.emit({
-          eventId: makeEventId(`EVT-${card.targetSystem}-UPD`, target.recordNo),
+          eventId: makeEventId(`EVT-${proposal.targetSystem}-UPD`, target.recordNo),
           eventType: 'RECORD_STATUS_UPDATED',
-          sourceSystem: card.targetSystem,
+          sourceSystem: proposal.targetSystem,
           targetSystem: getValidSystemCode(payload.notifySystem, 'ERP'),
           mode: 'async_event',
           payload: {
-            actionCardId: card.id,
+            proposalId: proposal.id,
             recordId: target.id,
             recordNo: target.recordNo,
             previousStatus: target.status,
@@ -146,28 +268,40 @@ export function executeActionCard(
             stepIndex: nextStep,
           },
         });
+        emittedEvent = emitted.event;
 
-        output = {
-          success: true,
-          result: `已更新 ${target.systemCode} 单据 ${target.recordNo}：状态 ${target.status} → ${nextStatus}（步骤 ${nextStep + 1}/5），并已广播幂等事件 ${emitted.event.eventId}。`,
-          updatedRecord: updated ?? undefined,
-          event: emitted.event,
-        };
+        db.addLineageEdge({
+          tenantId: actor.tenantId,
+          fromNode: target.recordNo,
+          fromLabel: target.title,
+          fromType: proposal.targetSystem === 'MES' ? 'work_order' : 'prod_batch',
+          fromSystem: proposal.targetSystem,
+          toNode: emitted.event.eventId,
+          toLabel: `${target.recordNo} 状态推进至 ${nextStatus}`,
+          toType: proposal.targetSystem === 'TMS' ? 'shipment' : 'inspection',
+          toSystem: emitted.event.targetSystem,
+          relation: 'status_advanced',
+          quantity: target.quantity,
+          unit: target.unit,
+          timestamp: nowIso,
+        });
+
+        resultMessage = `已更新 ${target.systemCode} 单据 ${target.recordNo}：${target.status} → ${nextStatus}（步骤 ${nextStep + 1}/5），事件 ${emitted.event.eventId}。`;
         break;
       }
 
       case 'create_record': {
         const recordNo =
           typeof payload.recordNo === 'string' && payload.recordNo.trim()
-            ? payload.recordNo.trim()
-            : `AI-${card.targetSystem}-${Date.now().toString().slice(-5)}`;
+            ? payload.recordNo.trim().slice(0, 64)
+            : `AI-${proposal.targetSystem}-${Date.now().toString().slice(-6)}`;
         const title =
           typeof payload.title === 'string' && payload.title.trim()
-            ? payload.title.trim()
-            : card.title;
+            ? payload.title.trim().slice(0, 200)
+            : proposal.title;
         const status =
           typeof payload.status === 'string' && payload.status.trim()
-            ? payload.status.trim()
+            ? payload.status.trim().slice(0, 64)
             : 'OPEN';
         const priority: SystemRecord['priority'] =
           payload.priority === 'low' ||
@@ -175,65 +309,55 @@ export function executeActionCard(
           payload.priority === 'high' ||
           payload.priority === 'critical'
             ? payload.priority
-            : card.riskLevel === 'high'
+            : proposal.riskLevel === 'high'
               ? 'high'
               : 'normal';
 
-        const created = db.createRecord({
-          systemCode: card.targetSystem,
+        createdRecord = db.createRecord({
+          tenantId: actor.tenantId,
+          systemCode: proposal.targetSystem,
           recordNo,
           title,
           status,
-          stepIndex: typeof payload.stepIndex === 'number' ? Math.max(0, Math.min(4, payload.stepIndex)) : 0,
+          stepIndex: typeof payload.stepIndex === 'number' ? Math.max(0, Math.min(4, Math.floor(payload.stepIndex))) : 0,
           priority,
-          owner: typeof payload.owner === 'string' && payload.owner.trim() ? payload.owner.trim() : 'AI协同中枢',
+          owner: typeof payload.owner === 'string' && payload.owner.trim() ? payload.owner.trim() : actor.actorName,
           dueDate: typeof payload.dueDate === 'string' ? payload.dueDate : undefined,
-          version: typeof payload.version === 'string' ? payload.version : 'v1.0',
+          version: typeof payload.version === 'string' ? payload.version : undefined,
           batchNo: typeof payload.batchNo === 'string' ? payload.batchNo : undefined,
           quantity: typeof payload.quantity === 'number' ? payload.quantity : undefined,
           unit: typeof payload.unit === 'string' ? payload.unit : undefined,
+          isDemo: db.appMode === 'demo',
           payload: {
-            source: 'ai_action_card',
-            actionCardId: card.id,
-            actionTitle: card.title,
-            description: card.description,
+            source: 'ai_proposal',
+            proposalId: proposal.id,
             ...payload,
-            createdByAiAt: nowIso,
+            createdAt: nowIso,
           },
         });
-
-        const notifyTarget = getValidSystemCode(
-          payload.notifySystem,
-          card.targetSystem === 'ERP' ? 'MES' : 'ERP',
-        );
+        resourceId = createdRecord.id;
+        afterSummary = { recordNo: createdRecord.recordNo, status: createdRecord.status };
 
         const emitted = eventBus.emit({
-          eventId: makeEventId(`EVT-${card.targetSystem}-NEW`, created.recordNo),
+          eventId: makeEventId(`EVT-${proposal.targetSystem}-NEW`, createdRecord.recordNo),
           eventType: 'RECORD_CREATED',
-          sourceSystem: card.targetSystem,
-          targetSystem: notifyTarget,
+          sourceSystem: proposal.targetSystem,
+          targetSystem: getValidSystemCode(payload.notifySystem, proposal.targetSystem === 'ERP' ? 'MES' : 'ERP'),
           mode: 'async_event',
           payload: {
-            actionCardId: card.id,
-            recordId: created.id,
-            recordNo: created.recordNo,
-            title: created.title,
-            quantity: created.quantity,
-            unit: created.unit,
+            proposalId: proposal.id,
+            recordId: createdRecord.id,
+            recordNo: createdRecord.recordNo,
+            title: createdRecord.title,
           },
         });
-
-        output = {
-          success: true,
-          result: `已在 ${card.targetSystem} 创建新单据 ${created.recordNo}（${created.title}），并发布事件 ${emitted.event.eventId}。`,
-          createdRecord: created,
-          event: emitted.event,
-        };
+        emittedEvent = emitted.event;
+        resultMessage = `已在 ${proposal.targetSystem} 创建单据 ${createdRecord.recordNo}，并发布事件 ${emitted.event.eventId}。`;
         break;
       }
 
       case 'emit_event': {
-        const sourceSystem = getValidSystemCode(payload.sourceSystem, card.targetSystem);
+        const sourceSystem = getValidSystemCode(payload.sourceSystem, proposal.targetSystem);
         const targetSystem = getValidSystemCode(
           payload.targetSystem,
           sourceSystem === 'ERP' ? 'WMS' : 'ERP',
@@ -241,95 +365,68 @@ export function executeActionCard(
         const eventType =
           typeof payload.eventType === 'string' && payload.eventType.trim()
             ? payload.eventType.trim()
-            : 'AI_ORCHESTRATION_EVENT';
+            : 'AI_PROPOSED_EVENT';
         const eventId =
           typeof payload.eventId === 'string' && payload.eventId.trim()
             ? payload.eventId.trim()
             : makeEventId(`EVT-${sourceSystem}-AI`, eventType);
-        const mode: IntegrationEvent['mode'] =
-          payload.mode === 'sync_query' ||
-          payload.mode === 'async_event' ||
-          payload.mode === 'batch_exchange'
-            ? payload.mode
-            : 'async_event';
 
         const emitted = eventBus.emit({
           eventId,
           eventType,
           sourceSystem,
           targetSystem,
-          mode,
-          payload: {
-            actionCardId: card.id,
-            ...((payload.eventPayload && typeof payload.eventPayload === 'object'
-              ? payload.eventPayload
-              : payload) as Record<string, unknown>),
-          },
+          mode: 'async_event',
+          payload: { proposalId: proposal.id, ...payload },
         });
-
-        output = {
-          success: true,
-          result: emitted.deduplicated
-            ? `幂等防重拦截：事件 ${eventId} 已存在（未重复执行）。${emitted.message}`
-            : `已发送集成事件 ${emitted.event.eventId}（${sourceSystem} → ${targetSystem}，${eventType}）。`,
-          event: emitted.event,
-        };
+        emittedEvent = emitted.event;
+        resourceId = emitted.event.eventId;
+        afterSummary = { eventId: emitted.event.eventId, status: emitted.event.status };
+        resultMessage = emitted.deduplicated
+          ? `幂等拦截：事件 ${eventId} 已存在。`
+          : `已发送事件 ${emitted.event.eventId}（${sourceSystem} → ${targetSystem}）。`;
         break;
       }
 
       case 'reconcile_event': {
-        let targetEventId = typeof payload.eventId === 'string' ? payload.eventId.trim() : '';
+        const targetEventId = typeof payload.eventId === 'string' ? payload.eventId.trim() : '';
         if (!targetEventId) {
-          const pending = db
-            .listEvents()
-            .find((e) => e.status === 'DELIVERED_ACK_LOST' || e.status === 'FAILED');
-          if (pending) targetEventId = pending.eventId;
+          return fail(400, 'TARGET_REQUIRED', 'reconcile_event 必须指定明确的 eventId。', proposal);
         }
-
-        if (!targetEventId) {
-          output = {
-            success: false,
-            result: '当前事件总线中无待对账的 ACK 丢失或失败事件。',
-          };
-          break;
-        }
-
         const reconciled = eventBus.reconcile(targetEventId);
         if (!reconciled.event) {
-          output = {
-            success: false,
-            result: `未找到事件 ${targetEventId}，对账未执行。`,
-          };
-          break;
+          return fail(404, 'EVENT_NOT_FOUND', `未找到事件 ${targetEventId}。`, proposal);
         }
-
-        output = {
-          success: true,
-          result: `对账核销完成：${reconciled.event.eventId} 当前状态 ${reconciled.event.status}${
-            reconciled.event.voucherNo ? `（保留原凭证号 ${reconciled.event.voucherNo}，零重复过账）` : ''
-          }。${reconciled.action}`,
-          event: reconciled.event,
-        };
+        emittedEvent = reconciled.event;
+        resourceId = reconciled.event.eventId;
+        afterSummary = { eventId: reconciled.event.eventId, status: reconciled.event.status };
+        resultMessage = `已完成事件 ${reconciled.event.eventId} 对账核销，当前状态 ${reconciled.event.status}。${reconciled.action}`;
         break;
       }
 
       case 'hold_batch': {
-        const target = findTargetRecord(db, card.targetSystem, payload, ['QMS', 'WMS', 'LIMS']);
-        const batchRef =
-          (typeof payload.batchNo === 'string' && payload.batchNo) ||
-          target?.batchNo ||
-          target?.recordNo ||
-          'UNKNOWN-BATCH';
+        const { record: target, missingIdentifier } = resolveExplicitTargetRecord(
+          db,
+          proposal.targetSystem,
+          payload,
+          actor.tenantId,
+        );
+        if (missingIdentifier) {
+          return fail(400, 'TARGET_REQUIRED', 'hold_batch 必须提供明确的 recordId/recordNo/batchNo。', proposal);
+        }
+        if (!target) {
+          return fail(404, 'TARGET_NOT_FOUND', `未找到待冻结目标批次记录。`, proposal);
+        }
+
+        const batchRef = target.batchNo ?? target.recordNo;
         const holdReason =
           typeof payload.reason === 'string' && payload.reason.trim()
-            ? payload.reason.trim()
-            : card.description;
+            ? payload.reason.trim().slice(0, 300)
+            : proposal.description;
 
-        let updatedRecord: SystemRecord | undefined;
-        let createdRecord: SystemRecord | undefined;
-
-        if (target) {
-          const updated = db.updateRecord(target.id, {
+        beforeSummary = { status: target.status, holdStatus: target.payload?.holdStatus };
+        updatedRecord =
+          db.updateRecord(target.id, {
             status: 'HOLD_FROZEN',
             priority: 'critical',
             payload: {
@@ -337,191 +434,172 @@ export function executeActionCard(
               holdStatus: 'FROZEN',
               holdReason,
               holdAt: nowIso,
-              actionCardId: card.id,
+              proposalId: proposal.id,
             },
-          });
-          updatedRecord = updated ?? undefined;
-        } else {
-          createdRecord = db.createRecord({
-            systemCode: card.targetSystem,
-            recordNo: `HOLD-${Date.now().toString().slice(-5)}`,
-            title: `批次隔离冻结单（${batchRef}）`,
-            status: 'HOLD_FROZEN',
-            stepIndex: 2,
-            priority: 'critical',
-            owner: '质量部/QMS',
-            batchNo: batchRef,
-            payload: { holdStatus: 'FROZEN', holdReason, holdAt: nowIso, actionCardId: card.id },
-          });
-        }
+          }) ?? undefined;
+        afterSummary = { status: 'HOLD_FROZEN', holdStatus: 'FROZEN' };
+        resourceId = target.id;
 
         const emitted = eventBus.emit({
           eventId: makeEventId('EVT-QMS-HOLD', batchRef),
           eventType: 'BATCH_HOLD',
-          sourceSystem: card.targetSystem,
-          targetSystem: card.targetSystem === 'WMS' ? 'MES' : 'WMS',
+          sourceSystem: proposal.targetSystem,
+          targetSystem: proposal.targetSystem === 'WMS' ? 'MES' : 'WMS',
           mode: 'sync_query',
           payload: {
-            actionCardId: card.id,
+            proposalId: proposal.id,
+            recordId: target.id,
+            recordNo: target.recordNo,
             batchNo: batchRef,
-            recordNo: updatedRecord?.recordNo ?? createdRecord?.recordNo,
             reason: holdReason,
-            lockedAt: nowIso,
           },
         });
+        emittedEvent = emitted.event;
 
-        output = {
-          success: true,
-          result: `已执行批次隔离冻结：${updatedRecord?.recordNo ?? createdRecord?.recordNo}（批次 ${batchRef}）状态置为 HOLD_FROZEN，并向 ${emitted.event.targetSystem} 下发拦截事件 ${emitted.event.eventId}。`,
-          updatedRecord,
-          createdRecord,
-          event: emitted.event,
-        };
+        db.addLineageEdge({
+          tenantId: actor.tenantId,
+          fromNode: batchRef,
+          fromLabel: target.title,
+          fromType: 'prod_batch',
+          fromSystem: proposal.targetSystem,
+          toNode: `HOLD-${target.recordNo}`,
+          toLabel: `冻结隔离 ${target.recordNo}`,
+          toType: 'inspection',
+          toSystem: proposal.targetSystem,
+          relation: 'held_for_quality',
+          quantity: target.quantity,
+          unit: target.unit,
+          timestamp: nowIso,
+        });
+
+        resultMessage = `已冻结批次 ${target.recordNo}（状态 HOLD_FROZEN），并下发拦截事件 ${emitted.event.eventId}。`;
         break;
       }
 
       case 'release_batch': {
-        const target = findTargetRecord(db, card.targetSystem, payload, ['QMS', 'WMS', 'LIMS']);
+        const { record: target, missingIdentifier } = resolveExplicitTargetRecord(
+          db,
+          proposal.targetSystem,
+          payload,
+          actor.tenantId,
+        );
+        if (missingIdentifier) {
+          return fail(400, 'TARGET_REQUIRED', 'release_batch 必须提供明确的 recordId/recordNo/batchNo。', proposal);
+        }
         if (!target) {
-          output = {
-            success: false,
-            result: `未找到待放行的检验/库位批次记录（${String(payload.recordNo ?? payload.batchNo ?? '未指定')}）。`,
-          };
-          break;
+          return fail(404, 'TARGET_NOT_FOUND', `未找到待放行批次记录。`, proposal);
         }
 
-        const batchRef =
-          (typeof payload.batchNo === 'string' && payload.batchNo) ||
-          target.batchNo ||
-          target.recordNo;
+        const batchRef = target.batchNo ?? target.recordNo;
         const releaseNote =
           typeof payload.note === 'string' && payload.note.trim()
-            ? payload.note.trim()
-            : card.description;
+            ? payload.note.trim().slice(0, 300)
+            : proposal.description;
 
-        const updated = db.updateRecord(target.id, {
-          status: 'RELEASED_PASS',
-          stepIndex: 4,
-          priority: 'high',
-          payload: {
-            ...target.payload,
-            holdStatus: 'RELEASED',
-            releaseNote,
-            releasedAt: nowIso,
-            actionCardId: card.id,
-          },
-        });
+        beforeSummary = { status: target.status, stepIndex: target.stepIndex };
+        updatedRecord =
+          db.updateRecord(target.id, {
+            status: 'RELEASED_PASS',
+            stepIndex: 4,
+            priority: 'high',
+            payload: {
+              ...target.payload,
+              holdStatus: 'RELEASED',
+              releaseNote,
+              releasedAt: nowIso,
+              proposalId: proposal.id,
+            },
+          }) ?? undefined;
+        afterSummary = { status: 'RELEASED_PASS', stepIndex: 4 };
+        resourceId = target.id;
 
         const emitted = eventBus.emit({
           eventId: makeEventId('EVT-QMS-REL', batchRef),
           eventType: 'BATCH_RELEASE',
-          sourceSystem: card.targetSystem,
-          targetSystem: card.targetSystem === 'WMS' ? 'TMS' : 'WMS',
+          sourceSystem: proposal.targetSystem,
+          targetSystem: proposal.targetSystem === 'WMS' ? 'TMS' : 'WMS',
           mode: 'sync_query',
           payload: {
-            actionCardId: card.id,
+            proposalId: proposal.id,
+            recordId: target.id,
             recordNo: target.recordNo,
             batchNo: batchRef,
             quantity: target.quantity,
             unit: target.unit,
-            releaseNote,
-            releasedAt: nowIso,
           },
         });
+        emittedEvent = emitted.event;
 
-        output = {
-          success: true,
-          result: `已放行批次 ${target.recordNo}（${batchRef}${target.quantity ? `，${target.quantity}${target.unit ?? ''}` : ''}），状态更新为 RELEASED_PASS（步骤 5/5），并下发 ${emitted.event.eventId} 通知 ${emitted.event.targetSystem} 解冻备货。`,
-          updatedRecord: updated ?? undefined,
-          event: emitted.event,
-        };
+        db.addLineageEdge({
+          tenantId: actor.tenantId,
+          fromNode: batchRef,
+          fromLabel: target.title,
+          fromType: 'inspection',
+          fromSystem: proposal.targetSystem,
+          toNode: `REL-${target.recordNo}`,
+          toLabel: `合格放行 ${target.recordNo}`,
+          toType: 'prod_batch',
+          toSystem: emitted.event.targetSystem,
+          relation: 'released_to_warehouse',
+          quantity: target.quantity,
+          unit: target.unit,
+          timestamp: nowIso,
+        });
+
+        resultMessage = `已放行批次 ${target.recordNo}（状态 RELEASED_PASS），并广播事件 ${emitted.event.eventId}。`;
         break;
       }
 
       case 'reschedule_wo': {
-        const target = findTargetRecord(db, card.targetSystem, payload, ['APS', 'MES']);
-        const scheduleNote =
-          typeof payload.scheduleNote === 'string' && payload.scheduleNote.trim()
-            ? payload.scheduleNote.trim()
-            : card.description;
-        const strategy =
-          typeof payload.strategy === 'string' && payload.strategy.trim()
-            ? payload.strategy.trim()
-            : 'LOAD_BALANCING';
-
+        const { record: target, missingIdentifier } = resolveExplicitTargetRecord(
+          db,
+          proposal.targetSystem,
+          payload,
+          actor.tenantId,
+        );
+        if (missingIdentifier) {
+          return fail(400, 'TARGET_REQUIRED', 'reschedule_wo 必须提供明确的 recordId/recordNo/batchNo。', proposal);
+        }
         if (!target) {
-          const created = db.createRecord({
-            systemCode: card.targetSystem,
-            recordNo: `RESCHED-${Date.now().toString().slice(-5)}`,
-            title: card.title,
-            status: 'RESCHEDULED',
-            stepIndex: 3,
-            priority: 'high',
-            owner: '计划调度/APS',
-            payload: { scheduleNote, strategy, rescheduledAt: nowIso, actionCardId: card.id },
-          });
-
-          const emitted = eventBus.emit({
-            eventId: makeEventId('EVT-APS-SCH', created.recordNo),
-            eventType: 'APS_RESCHEDULED',
-            sourceSystem: card.targetSystem,
-            targetSystem: card.targetSystem === 'MES' ? 'APS' : 'MES',
-            mode: 'async_event',
-            payload: {
-              actionCardId: card.id,
-              recordNo: created.recordNo,
-              scheduleNote,
-              strategy,
-            },
-          });
-
-          output = {
-            success: true,
-            result: `已生成重排任务 ${created.recordNo} 并推送事件 ${emitted.event.eventId}。`,
-            createdRecord: created,
-            event: emitted.event,
-          };
-          break;
+          return fail(404, 'TARGET_NOT_FOUND', `在 ${proposal.targetSystem} 中未找到待重排工单/排程记录。`, proposal);
         }
 
-        const updated = db.updateRecord(target.id, {
-          status:
-            typeof payload.newStatus === 'string' && payload.newStatus.trim()
-              ? payload.newStatus.trim()
-              : 'RESCHEDULED',
-          priority: 'high',
-          payload: {
-            ...target.payload,
-            scheduleNote,
-            rescheduleStrategy: strategy,
-            rescheduledAt: nowIso,
-            previousStatus: target.status,
-            actionCardId: card.id,
-          },
-        });
+        const scheduleNote =
+          typeof payload.scheduleNote === 'string' && payload.scheduleNote.trim()
+            ? payload.scheduleNote.trim().slice(0, 300)
+            : proposal.description;
+
+        beforeSummary = { status: target.status, priority: target.priority };
+        updatedRecord =
+          db.updateRecord(target.id, {
+            status: 'RESCHEDULED',
+            priority: 'high',
+            payload: {
+              ...target.payload,
+              scheduleNote,
+              rescheduleStrategy: typeof payload.strategy === 'string' ? payload.strategy : 'LOAD_BALANCING',
+              rescheduledAt: nowIso,
+              proposalId: proposal.id,
+            },
+          }) ?? undefined;
+        afterSummary = { status: 'RESCHEDULED', priority: 'high' };
+        resourceId = target.id;
 
         const emitted = eventBus.emit({
           eventId: makeEventId('EVT-APS-SCH', target.recordNo),
           eventType: 'APS_RESCHEDULED',
-          sourceSystem: card.targetSystem,
-          targetSystem: card.targetSystem === 'MES' ? 'APS' : 'MES',
+          sourceSystem: proposal.targetSystem,
+          targetSystem: proposal.targetSystem === 'MES' ? 'APS' : 'MES',
           mode: 'async_event',
           payload: {
-            actionCardId: card.id,
+            proposalId: proposal.id,
             recordId: target.id,
             recordNo: target.recordNo,
             scheduleNote,
-            strategy,
-            rescheduledAt: nowIso,
           },
         });
-
-        output = {
-          success: true,
-          result: `已完成重排：${target.systemCode} ${target.recordNo} 优先级提升为 high，状态更新为 ${updated?.status ?? 'RESCHEDULED'}，并已发送 ${emitted.event.eventId} 同步车间执行。`,
-          updatedRecord: updated ?? undefined,
-          event: emitted.event,
-        };
+        emittedEvent = emitted.event;
+        resultMessage = `已重排 ${target.systemCode} 单据 ${target.recordNo}，状态 RESCHEDULED，事件 ${emitted.event.eventId}。`;
         break;
       }
 
@@ -529,86 +607,105 @@ export function executeActionCard(
         const capaNo =
           typeof payload.recordNo === 'string' && payload.recordNo.trim()
             ? payload.recordNo.trim()
-            : `CAPA-2026-${Math.floor(Math.random() * 89 + 10)}`;
+            : `CAPA-${new Date().getUTCFullYear()}-${Date.now().toString().slice(-5)}`;
         const rootCause =
           typeof payload.rootCause === 'string' && payload.rootCause.trim()
-            ? payload.rootCause.trim()
-            : card.description;
+            ? payload.rootCause.trim().slice(0, 300)
+            : proposal.description;
         const correctiveAction =
           typeof payload.correctiveAction === 'string' && payload.correctiveAction.trim()
-            ? payload.correctiveAction.trim()
-            : '启动 8D 根因排查，锁定受影响批次并验证工艺参数/来料稳定性。';
-        const batchNo = typeof payload.batchNo === 'string' ? payload.batchNo : undefined;
+            ? payload.correctiveAction.trim().slice(0, 300)
+            : '启动 8D 根因排查并验证整改有效性。';
 
-        const created = db.createRecord({
+        createdRecord = db.createRecord({
+          tenantId: actor.tenantId,
           systemCode: 'QMS',
           recordNo: capaNo,
-          title: typeof payload.title === 'string' && payload.title.trim() ? payload.title.trim() : card.title,
+          title: typeof payload.title === 'string' && payload.title.trim() ? payload.title.trim() : proposal.title,
           status: 'CAPA_OPEN',
           stepIndex: 1,
-          priority: card.riskLevel === 'high' ? 'critical' : 'high',
-          owner: typeof payload.owner === 'string' && payload.owner.trim() ? payload.owner.trim() : '质量工程/SQE',
-          dueDate:
-            typeof payload.dueDate === 'string'
-              ? payload.dueDate
-              : new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
-          batchNo,
+          priority: proposal.riskLevel === 'high' ? 'critical' : 'high',
+          owner: actor.actorName,
+          batchNo: typeof payload.batchNo === 'string' ? payload.batchNo : undefined,
+          dueDate: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
+          isDemo: db.appMode === 'demo',
           payload: {
             type: 'CAPA_8D',
             rootCause,
             correctiveAction,
-            affectedBatch: batchNo,
-            sourceSystem: card.targetSystem,
-            actionCardId: card.id,
+            proposalId: proposal.id,
             openedAt: nowIso,
           },
         });
+        resourceId = createdRecord.id;
+        afterSummary = { recordNo: createdRecord.recordNo, status: createdRecord.status };
 
         const emitted = eventBus.emit({
-          eventId: makeEventId('EVT-QMS-CAPA', created.recordNo),
+          eventId: makeEventId('EVT-QMS-CAPA', createdRecord.recordNo),
           eventType: 'CAPA_CREATED',
           sourceSystem: 'QMS',
           targetSystem: getValidSystemCode(payload.notifySystem, 'SRM'),
           mode: 'async_event',
           payload: {
-            actionCardId: card.id,
-            recordId: created.id,
-            recordNo: created.recordNo,
-            batchNo,
+            proposalId: proposal.id,
+            recordId: createdRecord.id,
+            recordNo: createdRecord.recordNo,
             rootCause,
-            correctiveAction,
           },
         });
-
-        output = {
-          success: true,
-          result: `已在 QMS 创建纠正预防单 ${created.recordNo}（${created.title}），并发布事件 ${emitted.event.eventId} 通知 ${emitted.event.targetSystem} 协同闭环。`,
-          createdRecord: created,
-          event: emitted.event,
-        };
+        emittedEvent = emitted.event;
+        resultMessage = `已在 QMS 创建 CAPA 单据 ${createdRecord.recordNo}，事件 ${emitted.event.eventId}。`;
         break;
       }
 
-      default: {
-        output = {
-          success: false,
-          result: `不支持的动作类型: ${String((card as { actionType?: unknown }).actionType)}`,
-        };
-      }
+      default:
+        return fail(400, 'UNSUPPORTED_ACTION', `不支持的动作类型: ${proposal.actionType}`, proposal);
     }
 
-    db.raw.exec('COMMIT');
-    return output;
-  } catch (err) {
-    try {
-      db.raw.exec('ROLLBACK');
-    } catch {
-      // Ignore rollback error if transaction already closed
-    }
-    const message = err instanceof Error ? err.message : String(err);
+    const updatedProposal =
+      db.updateActionProposal(proposal.id, {
+        status: 'EXECUTED',
+        executedBy: actor.actorId,
+        executedAt: nowIso,
+        executionResult: resultMessage,
+        eventId: emittedEvent?.eventId,
+      }) ?? proposal;
+
+    db.addApprovalLog({
+      tenantId: actor.tenantId,
+      proposalId: proposal.id,
+      actorId: actor.actorId,
+      actorName: actor.actorName,
+      actorRole: actor.actorRole,
+      decision: 'EXECUTED',
+      reason: resultMessage,
+    });
+
+    recordAudit(db, {
+      tenantId: actor.tenantId,
+      actorId: actor.actorId,
+      actorName: actor.actorName,
+      actorRole: actor.actorRole,
+      actorType: actor.actorType,
+      action: `ai.proposal.execute:${proposal.actionType}`,
+      resourceType: 'ai_action_proposal',
+      resourceId,
+      systemCode: proposal.targetSystem,
+      beforeSummary,
+      afterSummary,
+      requestId: actor.requestId,
+      ipAddress: actor.ipAddress,
+      result: 'success',
+    });
+
     return {
-      success: false,
-      result: `执行动作失败并已事务回滚：${message}`,
+      success: true,
+      httpStatus: 200,
+      result: resultMessage,
+      proposal: updatedProposal,
+      event: emittedEvent,
+      updatedRecord,
+      createdRecord,
     };
-  }
+  });
 }

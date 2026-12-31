@@ -8,6 +8,7 @@ import {
   type SystemRecord,
 } from '@omnifactory/shared';
 import type { AppDatabase } from '../db/database.js';
+import { projectRecordForLlm } from './promptGuard.js';
 
 export type ToolSystemScope = SystemCode | 'GOVERNANCE';
 
@@ -24,6 +25,11 @@ export interface ToolDefinition {
   disabledReason?: string;
   reason?: string;
   fallbackOwner?: SystemCode | 'MANUAL';
+}
+
+export interface ToolExecutionOptions {
+  projectForLlm?: boolean;
+  excludeDemo?: boolean;
 }
 
 export interface ToolExecutionResult {
@@ -84,7 +90,7 @@ const DOMAIN_TOOL_SPECS: InternalToolSpec[] = [
     parameters: {
       type: 'object',
       properties: {
-        search: { type: 'string', description: '按工单号、标题、批次模糊检索（如 WO-70）' },
+        search: { type: 'string', description: '按工单号、标题、批次模糊检索' },
         status: { type: 'string', description: '按工单状态过滤' },
         limit: { type: 'number', description: '返回最大条数，默认 20' },
       },
@@ -98,7 +104,7 @@ const DOMAIN_TOOL_SPECS: InternalToolSpec[] = [
     parameters: {
       type: 'object',
       properties: {
-        search: { type: 'string', description: '按库位、批次或单号检索（如 A-01-03、WO-70）' },
+        search: { type: 'string', description: '按库位、批次或单号检索' },
         status: { type: 'string', description: '按库存/任务状态过滤' },
         limit: { type: 'number', description: '返回最大条数，默认 20' },
       },
@@ -112,7 +118,7 @@ const DOMAIN_TOOL_SPECS: InternalToolSpec[] = [
     parameters: {
       type: 'object',
       properties: {
-        search: { type: 'string', description: '按资源名、排程版本或工单检索（如 CNC-04）' },
+        search: { type: 'string', description: '按资源名、排程版本或工单检索' },
         status: { type: 'string', description: '按排程状态过滤' },
         limit: { type: 'number', description: '返回最大条数，默认 20' },
       },
@@ -126,7 +132,7 @@ const DOMAIN_TOOL_SPECS: InternalToolSpec[] = [
     parameters: {
       type: 'object',
       properties: {
-        search: { type: 'string', description: '按检验批、批次号或缺陷关键词检索（如 FQC-HOLD-5）' },
+        search: { type: 'string', description: '按检验批、批次号或缺陷关键词检索' },
         status: { type: 'string', description: '按判定状态过滤' },
         limit: { type: 'number', description: '返回最大条数，默认 20' },
       },
@@ -162,11 +168,11 @@ const DOMAIN_TOOL_SPECS: InternalToolSpec[] = [
   {
     name: SYSTEM_TOOL_NAMES.SCADA,
     system: 'SCADA',
-    description: '查询 SCADA 实时设备数采点位、主轴温度曲线、越限告警阈值与产线节拍。',
+    description: '查询 SCADA 设备数采点位、越限告警阈值与产线节拍。',
     parameters: {
       type: 'object',
       properties: {
-        search: { type: 'string', description: '按设备编号或点位名称检索（如 CNC-04）' },
+        search: { type: 'string', description: '按设备编号或点位名称检索' },
         status: { type: 'string', description: '按告警/运行状态过滤' },
         limit: { type: 'number', description: '返回最大条数，默认 20' },
       },
@@ -180,7 +186,7 @@ const DOMAIN_TOOL_SPECS: InternalToolSpec[] = [
     parameters: {
       type: 'object',
       properties: {
-        search: { type: 'string', description: '按图号、ECN 编号或版本检索（如 ECN-2026-019）' },
+        search: { type: 'string', description: '按图号、ECN 编号或版本检索' },
         status: { type: 'string', description: '按审批/发布状态过滤' },
         limit: { type: 'number', description: '返回最大条数，默认 20' },
       },
@@ -194,7 +200,7 @@ const DOMAIN_TOOL_SPECS: InternalToolSpec[] = [
     parameters: {
       type: 'object',
       properties: {
-        search: { type: 'string', description: '按设备编号、维修工单或备件检索（如 CNC-04）' },
+        search: { type: 'string', description: '按设备编号、维修工单或备件检索' },
         status: { type: 'string', description: '按设备/保养单状态过滤' },
         limit: { type: 'number', description: '返回最大条数，默认 20' },
       },
@@ -208,7 +214,7 @@ const DOMAIN_TOOL_SPECS: InternalToolSpec[] = [
     parameters: {
       type: 'object',
       properties: {
-        search: { type: 'string', description: '按运单号、承运商或目的地区域检索（如 T-30）' },
+        search: { type: 'string', description: '按运单号、承运商或目的地区域检索' },
         status: { type: 'string', description: '按发运/签收状态过滤' },
         limit: { type: 'number', description: '返回最大条数，默认 20' },
       },
@@ -235,7 +241,7 @@ const DOMAIN_TOOL_SPECS: InternalToolSpec[] = [
     parameters: {
       type: 'object',
       properties: {
-        search: { type: 'string', description: '按订单号、客户或产品检索（如 SO-2026-100）' },
+        search: { type: 'string', description: '按订单号、客户或产品检索' },
         status: { type: 'string', description: '按履约状态过滤' },
         limit: { type: 'number', description: '返回最大条数，默认 20' },
       },
@@ -300,11 +306,8 @@ const GOVERNANCE_TOOL_SPECS: InternalToolSpec[] = [
   {
     name: 'get_governance_boundaries',
     system: 'GOVERNANCE',
-    description: '评估当前已启用系统的 Source-of-Truth 主源职责边界、兜底接管规则、依赖告警与商业报价。',
-    parameters: {
-      type: 'object',
-      properties: {},
-    },
+    description: '评估当前已启用系统的 Source-of-Truth 主源职责边界、兜底接管规则、依赖告警与售前测算。',
+    parameters: { type: 'object', properties: {} },
   },
   {
     name: 'trace_batch_lineage',
@@ -313,7 +316,7 @@ const GOVERNANCE_TOOL_SPECS: InternalToolSpec[] = [
     parameters: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: '要追溯的节点ID或名称（如 RM-CTRL-202604A、WO-70、SN-7001、T-30）' },
+        query: { type: 'string', description: '要追溯的节点 ID 或名称' },
       },
       required: ['query'],
     },
@@ -359,6 +362,13 @@ export function getToolCatalog(activeSystems: SystemCode[]): ToolDefinition[] {
       const domainId = spec.domainId ?? SYSTEM_DOMAIN_MAP[code];
       const sotRule = domainId ? sotByDomain.get(domainId) : undefined;
       const fallbackOwner = !enabled && sotRule ? sotRule.activeOwner : undefined;
+      const disabledReason = `未启用 ${code}（${SYSTEM_MAP[code].name}）${
+        fallbackOwner && fallbackOwner !== 'MANUAL'
+          ? `，当前由 ${fallbackOwner} 兜底托管`
+          : fallbackOwner === 'MANUAL'
+            ? '，当前需人工台账托管'
+            : ''
+      }`;
       return {
         name: spec.name,
         system: spec.system,
@@ -368,13 +378,8 @@ export function getToolCatalog(activeSystems: SystemCode[]): ToolDefinition[] {
         ...(enabled
           ? {}
           : {
-              disabledReason: `未启用 ${code}（${SYSTEM_MAP[code].name}）${
-                fallbackOwner && fallbackOwner !== 'MANUAL'
-                  ? `，当前由 ${fallbackOwner} 兜底托管`
-                  : fallbackOwner === 'MANUAL'
-                    ? '，当前需人工台账托管'
-                    : ''
-              }`,
+              disabledReason,
+              reason: disabledReason,
               ...(fallbackOwner ? { fallbackOwner } : {}),
             }),
       };
@@ -391,27 +396,25 @@ export function getToolCatalog(activeSystems: SystemCode[]): ToolDefinition[] {
     }
 
     if (spec.name === 'trace_batch_lineage') {
+      const disabledReason = '需至少启用 MES / WMS / QMS / OMS 之一才能执行跨系统批次谱系追溯';
       return {
         name: spec.name,
         system: spec.system,
         description: spec.description,
         parameters: spec.parameters,
         enabled: lineageEnabled,
-        ...(lineageEnabled
-          ? {}
-          : { disabledReason: '需至少启用 MES / WMS / QMS / OMS 之一才能执行跨系统批次谱系追溯' }),
+        ...(lineageEnabled ? {} : { disabledReason, reason: disabledReason }),
       };
     }
 
+    const disabledReason = '需至少启用 2 套系统才会产生跨系统事件对账需求';
     return {
       name: spec.name,
       system: spec.system,
       description: spec.description,
       parameters: spec.parameters,
       enabled: reconEnabled,
-      ...(reconEnabled
-        ? {}
-        : { disabledReason: '需至少启用 2 套系统才会产生跨系统事件对账需求' }),
+      ...(reconEnabled ? {} : { disabledReason, reason: disabledReason }),
     };
   });
 }
@@ -436,25 +439,6 @@ export function toOpenAiTools(tools: ToolDefinition[]): Array<{
       parameters: tool.parameters,
     },
   }));
-}
-
-function summarizeRecord(record: SystemRecord) {
-  return {
-    id: record.id,
-    systemCode: record.systemCode,
-    recordNo: record.recordNo,
-    title: record.title,
-    status: record.status,
-    stepIndex: record.stepIndex,
-    priority: record.priority,
-    owner: record.owner,
-    dueDate: record.dueDate,
-    version: record.version,
-    batchNo: record.batchNo,
-    quantity: record.quantity,
-    unit: record.unit,
-    payload: record.payload,
-  };
 }
 
 export interface LineageTraceResult {
@@ -482,7 +466,10 @@ export function traceLineageGraph(db: AppDatabase, rawQuery: string): LineageTra
   const qLower = query.toLowerCase();
   const allEdges = db.listLineageEdges();
 
-  const nodeMap = new Map<string, { id: string; label: string; type: LineageEdge['fromType']; system: SystemCode }>();
+  const nodeMap = new Map<
+    string,
+    { id: string; label: string; type: LineageEdge['fromType']; system: SystemCode }
+  >();
   const forwardAdj = new Map<string, LineageEdge[]>();
   const backwardAdj = new Map<string, LineageEdge[]>();
 
@@ -503,14 +490,13 @@ export function traceLineageGraph(db: AppDatabase, rawQuery: string): LineageTra
         system: edge.toSystem,
       });
     }
+    const fwd = forwardAdj.get(edge.fromNode) ?? [];
+    fwd.push(edge);
+    forwardAdj.set(edge.fromNode, fwd);
 
-    const fwdList = forwardAdj.get(edge.fromNode) ?? [];
-    fwdList.push(edge);
-    forwardAdj.set(edge.fromNode, fwdList);
-
-    const bwdList = backwardAdj.get(edge.toNode) ?? [];
-    bwdList.push(edge);
-    backwardAdj.set(edge.toNode, bwdList);
+    const bwd = backwardAdj.get(edge.toNode) ?? [];
+    bwd.push(edge);
+    backwardAdj.set(edge.toNode, bwd);
   }
 
   const matchedNodes = Array.from(nodeMap.values()).filter((node) => {
@@ -522,7 +508,6 @@ export function traceLineageGraph(db: AppDatabase, rawQuery: string): LineageTra
   const forwardEdgeIds = new Set<string>();
   const forwardVisited = new Set<string>(matchedNodes.map((n) => n.id));
   const fwdQueue = matchedNodes.map((n) => n.id);
-
   while (fwdQueue.length > 0) {
     const curr = fwdQueue.shift()!;
     for (const edge of forwardAdj.get(curr) ?? []) {
@@ -541,7 +526,6 @@ export function traceLineageGraph(db: AppDatabase, rawQuery: string): LineageTra
   const backwardEdgeIds = new Set<string>();
   const backwardVisited = new Set<string>(matchedNodes.map((n) => n.id));
   const bwdQueue = matchedNodes.map((n) => n.id);
-
   while (bwdQueue.length > 0) {
     const curr = bwdQueue.shift()!;
     for (const edge of backwardAdj.get(curr) ?? []) {
@@ -556,16 +540,14 @@ export function traceLineageGraph(db: AppDatabase, rawQuery: string): LineageTra
     }
   }
 
-  const involvedNodeIds = new Set<string>([...matchedNodes.map((n) => n.id)]);
+  const involvedIds = new Set<string>(matchedNodes.map((n) => n.id));
   for (const e of [...backwardEdges, ...forwardEdges]) {
-    involvedNodeIds.add(e.fromNode);
-    involvedNodeIds.add(e.toNode);
+    involvedIds.add(e.fromNode);
+    involvedIds.add(e.toNode);
   }
-  const nodes = Array.from(involvedNodeIds)
+  const nodes = Array.from(involvedIds)
     .map((id) => nodeMap.get(id)!)
     .filter(Boolean);
-
-  const affectedSystems = Array.from(new Set(nodes.map((n) => n.system)));
 
   return {
     query,
@@ -577,9 +559,11 @@ export function traceLineageGraph(db: AppDatabase, rawQuery: string): LineageTra
       totalEdges: backwardEdges.length + forwardEdges.length,
       upstreamCount: Math.max(0, backwardVisited.size - matchedNodes.length),
       downstreamCount: Math.max(0, forwardVisited.size - matchedNodes.length),
-      affectedSystems,
+      affectedSystems: Array.from(new Set(nodes.map((n) => n.system))),
       affectedWorkOrders: nodes.filter((n) => n.type === 'work_order').map((n) => n.id),
-      affectedBatches: nodes.filter((n) => n.type === 'prod_batch' || n.type === 'raw_batch').map((n) => n.id),
+      affectedBatches: nodes
+        .filter((n) => n.type === 'prod_batch' || n.type === 'raw_batch')
+        .map((n) => n.id),
       affectedSerials: nodes.filter((n) => n.type === 'serial').map((n) => n.id),
       affectedInspections: nodes.filter((n) => n.type === 'inspection').map((n) => n.id),
       affectedShipments: nodes.filter((n) => n.type === 'shipment').map((n) => n.id),
@@ -588,11 +572,20 @@ export function traceLineageGraph(db: AppDatabase, rawQuery: string): LineageTra
   };
 }
 
+function filterLiveRecords(records: SystemRecord[], excludeDemo: boolean): SystemRecord[] {
+  return records.filter((r) => {
+    if (r.deletedAt) return false;
+    if (excludeDemo && r.isDemo) return false;
+    return true;
+  });
+}
+
 export function executeTool(
   db: AppDatabase,
   name: string,
   args: Record<string, unknown> = {},
   activeSystems?: SystemCode[],
+  options: ToolExecutionOptions = {},
 ): ToolExecutionResult {
   const spec = TOOL_SPEC_MAP.get(name);
   if (!spec) {
@@ -623,18 +616,37 @@ export function executeTool(
     };
   }
 
-  // Domain query tool (16 systems)
   const systemCode = TOOL_TO_SYSTEM_CODE.get(name);
   if (systemCode) {
     const search = typeof args.search === 'string' && args.search.trim() ? args.search.trim() : undefined;
     const status = typeof args.status === 'string' && args.status.trim() ? args.status.trim() : undefined;
     const limit = typeof args.limit === 'number' && args.limit > 0 ? Math.min(args.limit, 50) : 20;
 
-    const records = db.listRecords(systemCode, {
+    const rawRecords = db.listRecords(systemCode, {
       ...(search ? { search } : {}),
       ...(status ? { status } : {}),
     });
-    const sliced = records.slice(0, limit).map(summarizeRecord);
+    const records = filterLiveRecords(rawRecords, Boolean(options.excludeDemo));
+    const sliced = records.slice(0, limit).map((r) =>
+      options.projectForLlm
+        ? projectRecordForLlm(r)
+        : {
+            id: r.id,
+            systemCode: r.systemCode,
+            recordNo: r.recordNo,
+            title: r.title,
+            status: r.status,
+            stepIndex: r.stepIndex,
+            priority: r.priority,
+            owner: r.owner,
+            dueDate: r.dueDate,
+            version: r.version,
+            batchNo: r.batchNo,
+            quantity: r.quantity,
+            unit: r.unit,
+            payload: r.payload,
+          },
+    );
 
     return {
       tool: name,
@@ -646,7 +658,6 @@ export function executeTool(
     };
   }
 
-  // Governance boundary tool
   if (name === 'get_governance_boundaries') {
     const report = evaluateGovernance(effectiveSystems);
     return {
@@ -666,7 +677,6 @@ export function executeTool(
     };
   }
 
-  // Lineage trace tool
   if (name === 'trace_batch_lineage') {
     const query = typeof args.query === 'string' ? args.query : '';
     const trace = traceLineageGraph(db, query);
@@ -680,7 +690,6 @@ export function executeTool(
     };
   }
 
-  // Event reconciliation tool
   const statusFilter =
     typeof args.status === 'string' && args.status.trim()
       ? (args.status.trim() as IntegrationEvent['status'])
@@ -696,10 +705,6 @@ export function executeTool(
     RECONCILED: allEvents.filter((e) => e.status === 'RECONCILED').length,
   };
 
-  const pendingAttention = allEvents.filter(
-    (e) => e.status === 'DELIVERED_ACK_LOST' || e.status === 'FAILED',
-  );
-
   return {
     tool: name,
     system: 'GOVERNANCE',
@@ -708,7 +713,20 @@ export function executeTool(
     count: events.length,
     data: {
       counts,
-      pendingAttention: pendingAttention.map((e) => ({
+      pendingAttention: allEvents
+        .filter((e) => e.status === 'DELIVERED_ACK_LOST' || e.status === 'FAILED')
+        .slice(0, 20)
+        .map((e) => ({
+          eventId: e.eventId,
+          eventType: e.eventType,
+          sourceSystem: e.sourceSystem,
+          targetSystem: e.targetSystem,
+          status: e.status,
+          voucherNo: e.voucherNo,
+          attemptCount: e.attemptCount,
+          ackMessage: e.ackMessage,
+        })),
+      events: events.slice(0, 20).map((e) => ({
         eventId: e.eventId,
         eventType: e.eventType,
         sourceSystem: e.sourceSystem,
@@ -716,10 +734,7 @@ export function executeTool(
         status: e.status,
         voucherNo: e.voucherNo,
         attemptCount: e.attemptCount,
-        ackMessage: e.ackMessage,
-        payload: e.payload,
       })),
-      events: events.slice(0, 20),
     },
   };
 }

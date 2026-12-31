@@ -8,6 +8,7 @@ import {
   Database,
   Info,
   Loader2,
+  Tag,
   X,
 } from 'lucide-react';
 import { SYSTEM_MAP } from '@omnifactory/shared';
@@ -65,17 +66,31 @@ export function KpiDrilldownModal({ metricId, onClose }: KpiDrilldownModalProps)
   if (!metricId) return null;
 
   const metric = data?.metric;
-  const isUnupdated = Boolean(
-    data?.isUnupdated ||
-      (metric && (metric.value === null || metric.value === undefined || Number.isNaN(metric.value))),
-  );
+  const dataStatus =
+    metric?.dataStatus ??
+    (data?.isUnupdated ||
+    (metric && (metric.rawValue === null || metric.value === null || Number.isNaN(metric.value)))
+      ? 'unupdated'
+      : metric?.value === 0
+        ? 'zero_actual'
+        : 'live');
+
+  const isUnupdated = dataStatus === 'unupdated';
+  const isZeroActual = dataStatus === 'zero_actual';
 
   const statusBadge =
     metric?.status === 'healthy'
       ? { label: '健康达标', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' }
       : metric?.status === 'warning'
-      ? { label: '关注预警', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' }
-      : { label: '严重偏离', cls: 'bg-rose-500/15 text-rose-700 dark:text-rose-300' };
+        ? { label: '关注预警', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' }
+        : { label: '严重偏离', cls: 'bg-rose-500/15 text-rose-700 dark:text-rose-300' };
+
+  const dataStatusBadge =
+    dataStatus === 'unupdated'
+      ? { label: '未上报 / NULL', cls: 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300' }
+      : dataStatus === 'zero_actual'
+        ? { label: '实测为零 / 0', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' }
+        : { label: '实时计算 / LIVE', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' };
 
   return (
     <div
@@ -95,6 +110,15 @@ export function KpiDrilldownModal({ metricId, onClose }: KpiDrilldownModalProps)
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded bg-cyan-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-700 dark:text-cyan-300">
                 KPI 审计下钻 · 图58
+              </span>
+              {metric?.formulaVersion && (
+                <span className="inline-flex items-center gap-1 rounded bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                  <Tag className="h-3 w-3" />
+                  口径 {metric.formulaVersion}
+                </span>
+              )}
+              <span className={`rounded px-2 py-0.5 text-[11px] font-semibold ${dataStatusBadge.cls}`}>
+                {dataStatusBadge.label}
               </span>
               {metric && (
                 <span className={`rounded px-2 py-0.5 text-[11px] font-semibold ${statusBadge.cls}`}>
@@ -143,18 +167,24 @@ export function KpiDrilldownModal({ metricId, onClose }: KpiDrilldownModalProps)
                   <div className="text-xs text-slate-500 dark:text-slate-400">当前实测值</div>
                   {isUnupdated ? (
                     <div className="mt-1.5 flex items-center gap-2">
-                      <span className="font-mono text-xl font-bold text-slate-400">— (未更新)</span>
+                      <span className="font-mono text-xl font-bold text-slate-400">
+                        — (未上报)
+                      </span>
                     </div>
                   ) : (
                     <div className="mt-1 font-mono text-3xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
                       {metric.value}
-                      <span className="ml-1 text-base font-medium text-slate-500">{metric.unit}</span>
+                      <span className="ml-1 text-base font-medium text-slate-500">
+                        {metric.unit}
+                      </span>
                     </div>
                   )}
                   <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                     {isUnupdated
-                      ? '数据缺失/未上报（区别于真实数值 0）'
-                      : `环比变动: ${metric.delta}`}
+                      ? 'dataStatus=unupdated：无有效样本，不等价于 0'
+                      : isZeroActual
+                        ? 'dataStatus=zero_actual：已采样且真实业务值为 0'
+                        : `环比变动: ${metric.delta}`}
                   </div>
                 </div>
 
@@ -165,29 +195,43 @@ export function KpiDrilldownModal({ metricId, onClose }: KpiDrilldownModalProps)
                     <span className="ml-1 text-base font-medium text-slate-500">{metric.unit}</span>
                   </div>
                   <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    趋势方向: {metric.trend === 'up' ? '上升 ↑' : metric.trend === 'down' ? '下降 ↓' : '持平 →'}
+                    趋势方向:{' '}
+                    {metric.trend === 'up' ? '上升 ↑' : metric.trend === 'down' ? '下降 ↓' : '持平 →'}
                   </div>
                 </div>
 
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
                   <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
                     <Clock className="h-3.5 w-3.5" />
-                    计算更新时间
+                    计算时间与生效期
                   </div>
-                  <div className="mt-2 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="mt-2 font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
                     {new Date(metric.updatedAt).toLocaleString('zh-CN')}
                   </div>
-                  <div className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    溯源单据样本: <span className="font-mono font-semibold">{data.records.length}</span> 条
+                  {metric.effectiveFrom && (
+                    <div className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      口径生效: {metric.effectiveFrom}
+                    </div>
+                  )}
+                  <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    溯源单据样本:{' '}
+                    <span className="font-mono font-semibold">{data.records.length}</span> 条
                   </div>
                 </div>
               </div>
 
               {/* Formula & Governance Note (Diagram 58) */}
               <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-4 space-y-2.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-cyan-800 dark:text-cyan-300">
-                  <Calculator className="h-4 w-4" />
-                  指标公式定义与统计口径
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-cyan-800 dark:text-cyan-300">
+                    <Calculator className="h-4 w-4" />
+                    指标公式定义与统计口径
+                  </div>
+                  {metric.formulaVersion && (
+                    <span className="font-mono text-[11px] text-cyan-700 dark:text-cyan-300">
+                      版本 {metric.formulaVersion}
+                    </span>
+                  )}
                 </div>
                 <div className="rounded-lg bg-white/80 px-3 py-2 font-mono text-xs text-slate-800 dark:bg-slate-900/80 dark:text-slate-200 border border-slate-200/80 dark:border-slate-800">
                   {metric.formula}
@@ -220,7 +264,7 @@ export function KpiDrilldownModal({ metricId, onClose }: KpiDrilldownModalProps)
                 </div>
                 <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                   <Info className="h-3.5 w-3.5 shrink-0 text-cyan-500" />
-                  口径防歧义规范：系统严格区分「未上报/无样本(NULL)」与「真实业务值(0)」，点击下方任意单据可直达源头系统核查。
+                  图58 口径防歧义规范：系统严格区分「unupdated（未上报/NULL）」「zero_actual（真实数值为 0）」与「live（正常实测）」，点击下方任意单据可直达源头系统核查。
                 </div>
               </div>
 
@@ -233,7 +277,7 @@ export function KpiDrilldownModal({ metricId, onClose }: KpiDrilldownModalProps)
                 </div>
                 {data.records.length === 0 ? (
                   <div className="py-10 text-center text-xs text-slate-400">
-                    当前无关联源头单据（未采集数据）
+                    当前无关联源头单据（unupdated / 未采集数据）
                   </div>
                 ) : (
                   <div className="overflow-x-auto max-h-72">
@@ -258,7 +302,9 @@ export function KpiDrilldownModal({ metricId, onClose }: KpiDrilldownModalProps)
                             <td className="px-4 py-2.5">
                               <span
                                 className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white"
-                                style={{ backgroundColor: SYSTEM_MAP[rec.systemCode]?.color ?? '#334155' }}
+                                style={{
+                                  backgroundColor: SYSTEM_MAP[rec.systemCode]?.color ?? '#334155',
+                                }}
                               >
                                 {rec.systemCode}
                               </span>

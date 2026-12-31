@@ -15,6 +15,15 @@ packages/server/data/*.db
 *.db-wal
 *.db-shm
 
+# Backups, encryption & release artifacts
+backups/
+*.enc
+*.sha256
+sbom.json
+
+# Agent scratch & workspace state
+.workbuddy/
+
 # Logs
 *.log
 npm-debug.log*

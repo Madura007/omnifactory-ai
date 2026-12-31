@@ -10,6 +10,7 @@ import {
   Info,
   Layers,
   Loader2,
+  Lock,
   Plus,
   RotateCcw,
   ShieldCheck,
@@ -23,13 +24,7 @@ import {
 import { usePlatform } from '../context/PlatformContext';
 import { SystemTopologyGraph } from '../components/SystemTopologyGraph';
 
-const GROUP_ORDER: SystemGroup[] = [
-  'planning',
-  'commercial',
-  'shopfloor',
-  'logistics',
-  'quality',
-];
+const GROUP_ORDER: SystemGroup[] = ['planning', 'commercial', 'shopfloor', 'logistics', 'quality'];
 
 function formatCny(v: number) {
   return `¥${v.toLocaleString('zh-CN')}`;
@@ -37,18 +32,26 @@ function formatCny(v: number) {
 
 export function ComposerPage() {
   const {
+    hasPermission,
     config,
     governance,
     presets,
     systems,
     activeSystems,
     saving,
+    error,
+    errorRequestId,
     applyPreset,
     toggleSystem,
     updateSystems,
   } = usePlatform();
   const navigate = useNavigate();
-  const [presetCategory, setPresetCategory] = useState<'all' | 'production_mode' | 'maturity_stage'>('all');
+  const [presetCategory, setPresetCategory] = useState<
+    'all' | 'production_mode' | 'maturity_stage'
+  >('all');
+
+  const canWriteWorkspace = hasPermission('workspace:write');
+  const canApplyPreset = hasPermission('workspace:preset') || canWriteWorkspace;
 
   const activeSet = useMemo(() => new Set<SystemCode>(activeSystems), [activeSystems]);
 
@@ -67,14 +70,14 @@ export function ComposerPage() {
   );
 
   const handleAddRecommended = async (codes: SystemCode[]) => {
+    if (!canWriteWorkspace) return;
     const merged = Array.from(new Set<SystemCode>([...activeSystems, ...codes]));
     await updateSystems(merged, null);
   };
 
   const quote = governance?.quote;
   const fallbackCount = governance?.sotRules.filter((r) => r.isFallback).length ?? 0;
-  const criticalCount =
-    governance?.warnings.filter((w) => w.severity === 'critical').length ?? 0;
+  const criticalCount = governance?.warnings.filter((w) => w.severity === 'critical').length ?? 0;
 
   return (
     <div className="space-y-6">
@@ -82,11 +85,17 @@ export function ComposerPage() {
       <section className="of-surface rounded-xl p-5">
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div>
-            <div className="mb-1 flex items-center gap-2">
+            <div className="mb-1 flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-medium text-sky-700 dark:text-cyan-300">
                 <Layers className="h-3 w-3" />
                 模块化系统编排器
               </span>
+              {!canWriteWorkspace && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  <Lock className="h-3 w-3" />
+                  只读浏览（需管理员权限调整组合）
+                </span>
+              )}
               {saving && (
                 <span className="flex items-center gap-1 text-[11px] text-amber-500">
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -98,27 +107,39 @@ export function ComposerPage() {
               按生产模式与成熟度自由组合 16 套工业系统
             </h1>
             <p className="mt-1 text-xs text-[var(--of-text-muted)]">
-              勾选任意模块后，拓扑连线、SOT 主源兜底关系（Diagram 44）、AI 工具作用域与商业报价会实时同步重算。
+              勾选任意模块后，拓扑连线、SOT 主源兜底关系（Diagram 44）、AI
+              工具作用域与售前测算价格会实时同步重算。
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void updateSystems([...SYSTEM_CODES], 'FULL_SUITE')}
-              className="rounded-lg border border-[var(--of-border-strong)] bg-[var(--of-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--of-text)] hover:border-cyan-500/50"
-            >
-              全选 16 套
-            </button>
-            <button
-              type="button"
-              onClick={() => void applyPreset('STAGE_PILOT')}
-              className="flex items-center gap-1 rounded-lg border border-[var(--of-border-strong)] bg-[var(--of-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--of-text)] hover:border-amber-500/50"
-            >
-              <RotateCcw className="h-3 w-3" />
-              重置为试点 4 套
-            </button>
-          </div>
+          {canWriteWorkspace && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void updateSystems([...SYSTEM_CODES], 'FULL_SUITE')}
+                className="rounded-lg border border-[var(--of-border-strong)] bg-[var(--of-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--of-text)] hover:border-cyan-500/50"
+              >
+                全选 16 套
+              </button>
+              <button
+                type="button"
+                onClick={() => void applyPreset('STAGE_PILOT')}
+                className="flex items-center gap-1 rounded-lg border border-[var(--of-border-strong)] bg-[var(--of-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--of-text)] hover:border-amber-500/50"
+              >
+                <RotateCcw className="h-3 w-3" />
+                重置为试点 4 套
+              </button>
+            </div>
+          )}
         </div>
+
+        {error && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+            <span>{error}</span>
+            {errorRequestId && (
+              <span className="font-mono text-[10px] opacity-80">Request ID: {errorRequestId}</span>
+            )}
+          </div>
+        )}
 
         {/* 9 Preset Templates */}
         <div className="mt-5 border-t border-[var(--of-border)] pt-4">
@@ -157,8 +178,9 @@ export function ComposerPage() {
                 <button
                   key={preset.id}
                   type="button"
+                  disabled={!canApplyPreset}
                   onClick={() => void applyPreset(preset.id)}
-                  className={`flex flex-col justify-between rounded-xl border p-3 text-left transition-all ${
+                  className={`flex flex-col justify-between rounded-xl border p-3 text-left transition-all disabled:cursor-not-allowed disabled:opacity-65 ${
                     isSelected
                       ? 'border-[var(--of-accent-border)] bg-[var(--of-accent-soft)] ring-1 ring-[var(--of-accent-border)]'
                       : 'border-[var(--of-border)] bg-[var(--of-surface-elevated)] hover:border-[var(--of-border-strong)]'
@@ -198,9 +220,7 @@ export function ComposerPage() {
 
       {/* Main Composer Grid + Sticky Quote Estimator */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Left 9 cols: Selector + Topology + Governance */}
         <div className="space-y-6 xl:col-span-9">
-          {/* Dependency Warnings Strip */}
           {governance && governance.warnings.length > 0 && (
             <section className="space-y-2">
               {governance.warnings.map((w) => {
@@ -230,16 +250,18 @@ export function ComposerPage() {
                         <span>{w.message}</span>
                       </div>
                     </div>
-                    {w.recommendedSystems && w.recommendedSystems.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => void handleAddRecommended(w.recommendedSystems!)}
-                        className="flex shrink-0 items-center gap-1 rounded-md border border-current/30 bg-[var(--of-surface)] px-2.5 py-1 text-[11px] font-medium hover:opacity-90"
-                      >
-                        <Plus className="h-3 w-3" />
-                        补齐 {w.recommendedSystems.join(' / ')}
-                      </button>
-                    )}
+                    {canWriteWorkspace &&
+                      w.recommendedSystems &&
+                      w.recommendedSystems.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleAddRecommended(w.recommendedSystems!)}
+                          className="flex shrink-0 items-center gap-1 rounded-md border border-current/30 bg-[var(--of-surface)] px-2.5 py-1 text-[11px] font-medium hover:opacity-90"
+                        >
+                          <Plus className="h-3 w-3" />
+                          补齐 {w.recommendedSystems.join(' / ')}
+                        </button>
+                      )}
                   </div>
                 );
               })}
@@ -251,10 +273,11 @@ export function ComposerPage() {
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-semibold text-[var(--of-text)]">
-                  16 套工业系统模块库（点击卡片即时启停）
+                  16 套工业域模块库
+                  {canWriteWorkspace ? '（点击卡片即时启停）' : '（当前为只读视图）'}
                 </h2>
                 <p className="text-[11px] text-[var(--of-text-dim)]">
-                  按 5 大工业业务域分组，右上角按钮可直接跳转至对应系统的实时工作台
+                  按 5 大工业业务域分组，右上角按钮可直接跳转至对应系统的实时台账工作台
                 </p>
               </div>
               <span className="tabular-nums font-mono text-xs font-semibold text-sky-600 dark:text-cyan-400">
@@ -265,17 +288,15 @@ export function ComposerPage() {
             <div className="space-y-5">
               {groupedSystems.map(({ meta, items }) => (
                 <div key={meta.id}>
-                  <div className="mb-2 flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[var(--of-text)]">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full"
-                        style={{ backgroundColor: meta.color }}
-                      />
-                      <span>{meta.name}</span>
-                      <span className="font-normal text-[var(--of-text-dim)]">
-                        {meta.description}
-                      </span>
-                    </div>
+                  <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--of-text)]">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: meta.color }}
+                    />
+                    <span>{meta.name}</span>
+                    <span className="font-normal text-[var(--of-text-dim)]">
+                      {meta.description}
+                    </span>
                   </div>
 
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -284,16 +305,20 @@ export function ComposerPage() {
                       return (
                         <div
                           key={sys.code}
-                          onClick={() => void toggleSystem(sys.code)}
-                          role="button"
-                          tabIndex={0}
+                          onClick={() => {
+                            if (canWriteWorkspace) void toggleSystem(sys.code);
+                          }}
+                          role={canWriteWorkspace ? 'button' : undefined}
+                          tabIndex={canWriteWorkspace ? 0 : undefined}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
+                            if (canWriteWorkspace && (e.key === 'Enter' || e.key === ' ')) {
                               e.preventDefault();
                               void toggleSystem(sys.code);
                             }
                           }}
-                          className={`group relative flex cursor-pointer flex-col justify-between rounded-xl border p-3.5 transition-all ${
+                          className={`group relative flex flex-col justify-between rounded-xl border p-3.5 transition-all ${
+                            canWriteWorkspace ? 'cursor-pointer' : 'cursor-default'
+                          } ${
                             enabled
                               ? 'border-[var(--of-accent-border)] bg-[var(--of-accent-soft)]'
                               : 'border-[var(--of-border)] bg-[var(--of-surface-elevated)] opacity-75 hover:opacity-100'
@@ -341,7 +366,7 @@ export function ComposerPage() {
                             </p>
                           </div>
                           <div className="mt-2.5 flex items-center justify-between border-t border-[var(--of-border)] pt-2 font-mono text-[10px] text-[var(--of-text-dim)]">
-                            <span>{formatCny(sys.annualBasePriceCny)}/年</span>
+                            <span>参考 {formatCny(sys.annualBasePriceCny)}/年</span>
                             <span>{sys.implementationDays} 人日</span>
                           </div>
                         </div>
@@ -362,7 +387,7 @@ export function ComposerPage() {
                     实时系统集成拓扑图（Active / Fallback / Inactive）
                   </h2>
                   <p className="text-[11px] text-[var(--of-text-dim)]">
-                    点击节点切换启停状态，双击或使用快捷按钮进入系统工作台；悬停可高亮上下游链路
+                    悬停节点高亮上下游链路；双击或使用快捷按钮进入系统工作台
                   </p>
                 </div>
                 <span className="font-mono text-[11px] text-[var(--of-text-dim)]">
@@ -373,7 +398,7 @@ export function ComposerPage() {
               <SystemTopologyGraph
                 selectedSystems={activeSystems}
                 governance={governance}
-                onToggleSystem={(code) => void toggleSystem(code)}
+                onToggleSystem={canWriteWorkspace ? (code) => void toggleSystem(code) : undefined}
                 onOpenSystem={(code) => navigate(`/systems/${code}`)}
               />
             </section>
@@ -398,9 +423,7 @@ export function ComposerPage() {
                       : 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400'
                   }`}
                 >
-                  {fallbackCount === 0
-                    ? '全部主源域直管'
-                    : `${fallbackCount} 域兜底托管`}
+                  {fallbackCount === 0 ? '全部主源域直管' : `${fallbackCount} 域兜底托管`}
                 </span>
               </div>
 
@@ -445,7 +468,9 @@ export function ComposerPage() {
                           ) : rule.isFallback ? (
                             <span className="text-[11px] font-medium text-amber-500">兜底托管</span>
                           ) : (
-                            <span className="text-[11px] font-medium text-emerald-500">主源直管</span>
+                            <span className="text-[11px] font-medium text-emerald-500">
+                              主源直管
+                            </span>
                           )}
                         </td>
                         <td className="py-2.5 pl-3 text-[11px] text-[var(--of-text-muted)]">
@@ -459,7 +484,6 @@ export function ComposerPage() {
             </section>
           )}
 
-          {/* Anti-double-posting rules */}
           {governance && (
             <section className="of-surface rounded-xl p-5">
               <h2 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-[var(--of-text)]">
@@ -480,11 +504,14 @@ export function ComposerPage() {
           )}
         </div>
 
-        {/* Right 3 cols: Sticky Commercial Quote Estimator */}
+        {/* Sticky Commercial Pre-Sales Estimator */}
         <aside className="xl:col-span-3">
           <div className="of-surface sticky top-4 space-y-4 rounded-xl p-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[var(--of-text)]">商业报价估算器</h2>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--of-text)]">售前测算工具</h2>
+                <p className="text-[10px] text-[var(--of-text-dim)]">仅供参考，非合同正式报价</p>
+              </div>
               {quote && (
                 <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] font-bold text-sky-700 dark:text-cyan-300">
                   {quote.tier}
@@ -495,7 +522,7 @@ export function ComposerPage() {
             {quote ? (
               <>
                 <div className="rounded-xl border border-[var(--of-border)] bg-[var(--of-surface-elevated)] p-3.5">
-                  <div className="text-[11px] text-[var(--of-text-dim)]">折扣后年度订阅价</div>
+                  <div className="text-[11px] text-[var(--of-text-dim)]">折后年度参考测算价</div>
                   <div className="mt-1 tabular-nums font-mono text-2xl font-bold text-[var(--of-text)]">
                     {formatCny(quote.finalAnnualCny)}
                   </div>
@@ -505,10 +532,10 @@ export function ComposerPage() {
                   {quote.bundleDiscountPct > 0 && (
                     <div className="mt-2 flex items-center justify-between border-t border-[var(--of-border)] pt-2 text-[11px]">
                       <span className="text-[var(--of-text-dim)] line-through">
-                        牌价 {formatCny(quote.annualLicenseCny)}
+                        目录价 {formatCny(quote.annualLicenseCny)}
                       </span>
                       <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-                        节省 {quote.bundleDiscountPct}%
+                        阶梯 -{quote.bundleDiscountPct}%
                       </span>
                     </div>
                   )}
@@ -516,13 +543,13 @@ export function ComposerPage() {
 
                 <div className="space-y-2 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="text-[var(--of-text-muted)]">已选系统数</span>
+                    <span className="text-[var(--of-text-muted)]">已选模块数</span>
                     <span className="tabular-nums font-mono font-semibold">
                       {quote.systemCount} / 16 套
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-[var(--of-text-muted)]">并行实施周期</span>
+                    <span className="text-[var(--of-text-muted)]">参考实施周期</span>
                     <span className="tabular-nums font-mono font-semibold">
                       {quote.estimatedDays} 天
                     </span>
@@ -533,7 +560,7 @@ export function ComposerPage() {
                       {quote.aiMeshIncluded ? (
                         <>
                           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                          免费随套件包含
+                          随包包含
                         </>
                       ) : (
                         <span className="text-amber-500">4 套以上包含</span>
@@ -558,21 +585,22 @@ export function ComposerPage() {
                   </div>
                 </div>
 
-                {/* Tier Progress Hint */}
                 <div className="rounded-lg border border-[var(--of-border)] bg-[var(--of-bg-subtle)] p-3 text-[11px] text-[var(--of-text-muted)]">
-                  <div className="mb-1.5 font-medium text-[var(--of-text)]">组合阶梯折扣</div>
+                  <div className="mb-1.5 font-medium text-[var(--of-text)]">参考阶梯规则</div>
                   <div className="space-y-1 font-mono text-[10px]">
-                    <div className={quote.tier === 'Starter' ? 'text-cyan-500 font-semibold' : ''}>
-                      Starter (1–3套) · 牌价 0%
+                    <div className={quote.tier === 'Starter' ? 'font-semibold text-cyan-500' : ''}>
+                      Starter (1–3套) · 0%
                     </div>
-                    <div className={quote.tier === 'Growth' ? 'text-cyan-500 font-semibold' : ''}>
-                      Growth (4–6套) · 折扣 10% + AI Mesh
+                    <div className={quote.tier === 'Growth' ? 'font-semibold text-cyan-500' : ''}>
+                      Growth (4–6套) · -10% + AI Mesh
                     </div>
-                    <div className={quote.tier === 'Enterprise' ? 'text-cyan-500 font-semibold' : ''}>
-                      Enterprise (7–11套) · 折扣 18% + AI Mesh
+                    <div
+                      className={quote.tier === 'Enterprise' ? 'font-semibold text-cyan-500' : ''}
+                    >
+                      Enterprise (7–11套) · -18% + AI Mesh
                     </div>
-                    <div className={quote.tier === 'Flagship' ? 'text-cyan-500 font-semibold' : ''}>
-                      Flagship (12–16套) · 折扣 25% + AI Mesh
+                    <div className={quote.tier === 'Flagship' ? 'font-semibold text-cyan-500' : ''}>
+                      Flagship (12–16套) · -25% + AI Mesh
                     </div>
                   </div>
                 </div>
@@ -582,12 +610,12 @@ export function ComposerPage() {
                   className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-cyan-600 py-2.5 text-xs font-medium text-white transition-colors hover:bg-cyan-500"
                 >
                   <FileText className="h-3.5 w-3.5" />
-                  生成商业蓝图与导出方案
+                  生成售前蓝图与测算书
                 </Link>
               </>
             ) : (
               <div className="py-6 text-center text-xs text-[var(--of-text-dim)]">
-                加载报价信息中…
+                加载测算信息中…
               </div>
             )}
           </div>

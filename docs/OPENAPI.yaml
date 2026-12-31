@@ -1,0 +1,1030 @@
+openapi: 3.0.3
+info:
+  title: OmniFactory AI API
+  version: 1.0.0
+  description: |
+    OmniFactory AI 生产级 API 契约（单租户私有化 v1 基线，Schema 预留 `tenant_id='default'`）。
+    - 主前缀：`/api/v1`（保留 `/api` 作为向后兼容别名）。
+    - 浏览器鉴权：服务端会话 Cookie (`HttpOnly; Secure; SameSite=Strict`) + CSRF 请求头 `X-CSRF-Token`。
+    - 机器集成鉴权：独立服务账号 API Key（`X-API-Key` 或 `Authorization: Bearer <key>`）。
+    - 统一错误包：`ApiErrorEnvelope`（包含 `error.code`、`error.message`、`error.requestId`）。
+  license:
+    name: MIT
+servers:
+  - url: http://127.0.0.1:8080
+    description: Nginx Reverse Proxy (Production Compose)
+  - url: http://127.0.0.1:3001
+    description: Direct API Server (Local Development)
+
+tags:
+  - name: Health
+  - name: Auth
+  - name: Workspace
+  - name: Systems
+  - name: Imports
+  - name: Integration
+  - name: Analytics
+  - name: AI
+  - name: Admin
+  - name: Observability
+
+security:
+  - sessionCookie: []
+    csrfToken: []
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: omnifactory_session
+    csrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+    serviceApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    metricsToken:
+      type: http
+      scheme: bearer
+
+  parameters:
+    LimitParam:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    OffsetParam:
+      name: offset
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        maxLength: 128
+
+  schemas:
+    ApiErrorEnvelope:
+      type: object
+      required: [error, code, message, requestId]
+      properties:
+        code:
+          type: string
+          example: VALIDATION_ERROR
+        message:
+          type: string
+        requestId:
+          type: string
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              nullable: true
+            requestId:
+              type: string
+
+    PaginationMeta:
+      type: object
+      required: [total, limit, offset, hasMore]
+      properties:
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+        hasMore:
+          type: boolean
+        nextCursor:
+          type: string
+          nullable: true
+
+    UserRole:
+      type: string
+      enum: [admin, planner, supervisor, viewer]
+
+    UserProfile:
+      type: object
+      required: [id, tenantId, username, displayName, role, status, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        tenantId: { type: string, example: default }
+        username: { type: string }
+        displayName: { type: string }
+        role: { $ref: '#/components/schemas/UserRole' }
+        status: { type: string, enum: [active, disabled, locked] }
+        lockedUntil: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    SystemRecord:
+      type: object
+      required: [id, systemCode, recordNo, title, status, stepIndex, priority, owner, payload, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        systemCode: { type: string }
+        recordNo: { type: string }
+        title: { type: string }
+        status: { type: string }
+        stepIndex: { type: integer }
+        priority: { type: string, enum: [low, normal, high, critical] }
+        owner: { type: string }
+        dueDate: { type: string, nullable: true }
+        version: { type: string, nullable: true }
+        batchNo: { type: string, nullable: true }
+        quantity: { type: number, nullable: true }
+        unit: { type: string, nullable: true }
+        rowVersion: { type: integer }
+        deletedAt: { type: string, format: date-time, nullable: true }
+        isDemo: { type: boolean }
+        payload: { type: object, additionalProperties: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ActionProposal:
+      type: object
+      required: [id, tenantId, sessionId, proposerId, title, targetSystem, actionType, riskLevel, payload, payloadHash, status, expiresAt]
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        sessionId: { type: string }
+        proposerId: { type: string }
+        proposerName: { type: string }
+        title: { type: string }
+        description: { type: string }
+        targetSystem: { type: string }
+        actionType: { type: string }
+        riskLevel: { type: string, enum: [low, medium, high] }
+        payload: { type: object, additionalProperties: true }
+        payloadHash: { type: string }
+        status:
+          type: string
+          enum: [PENDING_APPROVAL, APPROVED, REJECTED, EXECUTING, EXECUTED, FAILED, EXPIRED]
+        approvedBy: { type: string, nullable: true }
+        approvedAt: { type: string, format: date-time, nullable: true }
+        rejectedBy: { type: string, nullable: true }
+        rejectionReason: { type: string, nullable: true }
+        executedBy: { type: string, nullable: true }
+        executedAt: { type: string, format: date-time, nullable: true }
+        executionResult: { type: string, nullable: true }
+        eventId: { type: string, nullable: true }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    OutboxJob:
+      type: object
+      required: [id, tenantId, eventId, adapterName, status, attemptCount, maxAttempts, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        eventId: { type: string }
+        adapterName: { type: string }
+        targetUrl: { type: string, nullable: true }
+        status:
+          type: string
+          enum: [PENDING, PROCESSING, DELIVERED, RETRY_SCHEDULED, DEAD_LETTER, PAUSED]
+        attemptCount: { type: integer }
+        maxAttempts: { type: integer }
+        nextRetryAt: { type: string, format: date-time, nullable: true }
+        lastError: { type: string, nullable: true }
+        remoteVoucherNo: { type: string, nullable: true }
+        reconciledAt: { type: string, format: date-time, nullable: true }
+        reconciledBy: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ImportBatch:
+      type: object
+      required: [id, tenantId, entityType, status, totalRows, validRows, errorRows, errors, createdBy, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        entityType: { type: string }
+        systemCode: { type: string, nullable: true }
+        fileName: { type: string, nullable: true }
+        status: { type: string, enum: [STAGED, VALIDATED, COMMITTED, ROLLED_BACK, FAILED] }
+        totalRows: { type: integer }
+        validRows: { type: integer }
+        errorRows: { type: integer }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              row: { type: integer }
+              field: { type: string }
+              code: { type: string }
+              message: { type: string }
+        createdBy: { type: string }
+        committedBy: { type: string, nullable: true }
+        rolledBackBy: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    AuditLogEntry:
+      type: object
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        actorId: { type: string }
+        actorName: { type: string }
+        actorRole: { type: string }
+        actorType: { type: string, enum: [user, service_account, system] }
+        action: { type: string }
+        resourceType: { type: string }
+        resourceId: { type: string }
+        systemCode: { type: string, nullable: true }
+        beforeSummary: { type: object, nullable: true }
+        afterSummary: { type: object, nullable: true }
+        requestId: { type: string }
+        ipAddress: { type: string, nullable: true }
+        result: { type: string, enum: [success, denied, failed] }
+        createdAt: { type: string, format: date-time }
+
+    FeatureFlag:
+      type: object
+      required: [key, enabled, description, updatedAt]
+      properties:
+        key: { type: string }
+        enabled: { type: boolean }
+        description: { type: string }
+        updatedBy: { type: string, nullable: true }
+        updatedAt: { type: string, format: date-time }
+
+    KpiMetric:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        value: { type: number, nullable: true }
+        rawValue: { type: number, nullable: true }
+        dataStatus: { type: string, enum: [live, unupdated, zero_actual] }
+        unit: { type: string }
+        formula: { type: string }
+        formulaVersion: { type: string }
+        effectiveFrom: { type: string }
+
+  responses:
+    Unauthorized:
+      description: 未登录或会话无效
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiErrorEnvelope' }
+    Forbidden:
+      description: 权限不足、CSRF 校验失败或系统未启用
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiErrorEnvelope' }
+    Conflict:
+      description: 乐观锁版本冲突、唯一键冲突或状态机非法
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiErrorEnvelope' }
+    BadRequest:
+      description: 请求参数校验失败
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiErrorEnvelope' }
+
+paths:
+  # ---------------- Health ----------------
+  /api/health/live:
+    get:
+      tags: [Health]
+      summary: 纯进程存活探针（零数据库查询）
+      security: []
+      responses:
+        '200':
+          description: 存活
+  /api/health/ready:
+    get:
+      tags: [Health]
+      summary: 就绪探针（验证 SQLite 可达与 schema 迁移版本匹配）
+      security: []
+      responses:
+        '200':
+          description: 就绪
+        '503':
+          description: 未就绪（数据库不可达或版本不匹配）
+
+  # ---------------- Auth ----------------
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: 本地账号登录（失败 5 次锁定 10 分钟）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: 登录成功，下发 HttpOnly Session Cookie 与 csrfToken
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '423':
+          description: 账号锁定
+        '429':
+          description: 限流
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: 吊销当前会话并清除 Cookie
+      responses:
+        '200':
+          description: 已登出
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      summary: 获取当前用户、权限列表、CSRF Token、appMode 与 featureFlags
+      responses:
+        '200':
+          description: 当前认证上下文
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/auth/change-password:
+    post:
+      tags: [Auth]
+      summary: 修改当前用户密码
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string, format: password }
+                newPassword: { type: string, format: password, minLength: 10 }
+      responses:
+        '200': { description: 修改成功 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # ---------------- Workspace ----------------
+  /api/v1/workspace:
+    get:
+      tags: [Workspace]
+      summary: 获取单工作区配置、16 系统目录、9 预设与治理报告
+      responses:
+        '200': { description: 工作区视图 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    put:
+      tags: [Workspace]
+      summary: 更新工作区名称或启用系统列表（需 admin 权限）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                companyName: { type: string }
+                selectedSystems:
+                  type: array
+                  items: { type: string }
+      responses:
+        '200': { description: 更新成功 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/workspace/preset:
+    post:
+      tags: [Workspace]
+      summary: 应用预设组合模板（需 admin 权限）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [presetId]
+              properties:
+                presetId: { type: string }
+      responses:
+        '200': { description: 已切换预设 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/workspace/governance:
+    get:
+      tags: [Workspace]
+      summary: 获取 10 域 SOT 归属、集成链路、警告与参考报价
+      responses:
+        '200': { description: 治理报告 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # ---------------- Systems (Paginated) ----------------
+  /api/v1/systems:
+    get:
+      tags: [Systems]
+      summary: 获取 16 域元数据与单据聚合计数
+      responses:
+        '200': { description: 系统列表 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/systems/{code}/records:
+    parameters:
+      - name: code
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Systems]
+      summary: 分页查询指定域单据（排除软删除）
+      parameters:
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: 分页单据列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  records:
+                    type: array
+                    items: { $ref: '#/components/schemas/SystemRecord' }
+                  pagination: { $ref: '#/components/schemas/PaginationMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Systems]
+      summary: 新建单据（单号租户+系统内唯一；校验 activeSystems）
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recordNo, title]
+              properties:
+                recordNo: { type: string }
+                title: { type: string }
+                status: { type: string }
+                priority: { type: string, enum: [low, normal, high, critical] }
+                batchNo: { type: string }
+                quantity: { type: number }
+                unit: { type: string }
+                payload: { type: object, additionalProperties: true }
+      responses:
+        '201': { description: 创建成功 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/systems/{code}/records/{id}:
+    parameters:
+      - name: code
+        in: path
+        required: true
+        schema: { type: string }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    patch:
+      tags: [Systems]
+      summary: 局部更新单据（校验 rowVersion 乐观锁）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rowVersion: { type: integer }
+                title: { type: string }
+                status: { type: string }
+                payload: { type: object, additionalProperties: true }
+      responses:
+        '200': { description: 更新成功 }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Systems]
+      summary: 软删除单据（写入审计日志）
+      responses:
+        '200': { description: 已软删除 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/systems/{code}/records/{id}/advance:
+    parameters:
+      - name: code
+        in: path
+        required: true
+        schema: { type: string }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      tags: [Systems]
+      summary: 推进工作流步骤（单据更新 + Outbox + 审计同事务提交）
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rowVersion: { type: integer }
+                note: { type: string }
+      responses:
+        '200': { description: 推进成功 }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  # ---------------- Imports ----------------
+  /api/v1/imports:
+    get:
+      tags: [Imports]
+      summary: 分页查询暂存导入批次
+      parameters:
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+      responses:
+        '200': { description: 导入批次列表 }
+  /api/v1/imports/stage:
+    post:
+      tags: [Imports]
+      summary: 上传/暂存主数据或期初库存批次（不写正式表）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entityType, rows]
+              properties:
+                entityType: { type: string }
+                systemCode: { type: string }
+                fileName: { type: string }
+                rows:
+                  type: array
+                  items: { type: object, additionalProperties: true }
+      responses:
+        '201':
+          description: 已暂存
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportBatch' }
+  /api/v1/imports/{batchId}/commit:
+    post:
+      tags: [Imports]
+      summary: 事务提交已校验批次到正式表
+      parameters:
+        - { name: batchId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: 已提交 }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/imports/{batchId}/rollback:
+    post:
+      tags: [Imports]
+      summary: 整体回滚已提交/已暂存批次
+      parameters:
+        - { name: batchId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: 已回滚 }
+
+  # ---------------- Integration / Outbox / Inbound ----------------
+  /api/v1/integration/events:
+    get:
+      tags: [Integration]
+      summary: 分页查询集成事件日志
+      parameters:
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+        - { name: status, in: query, schema: { type: string } }
+      responses:
+        '200': { description: 事件列表 }
+  /api/v1/integration/events/emit:
+    post:
+      tags: [Integration]
+      summary: 写入幂等事件并入队 Outbox（返回已受理，由 worker 异步投递）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId, eventType, sourceSystem, targetSystem]
+              properties:
+                eventId: { type: string }
+                eventType: { type: string }
+                sourceSystem: { type: string }
+                targetSystem: { type: string }
+                mode: { type: string, enum: [sync_query, async_event, batch_exchange] }
+                payload: { type: object, additionalProperties: true }
+      responses:
+        '202': { description: 已受理入队或命中幂等去重 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/v1/integration/events/{eventId}/reconcile:
+    post:
+      tags: [Integration]
+      summary: 查询下游真实凭证并核销事件（严禁盲目新 eventId 重发）
+      parameters:
+        - { name: eventId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: 对账核销结果 }
+  /api/v1/integration/outbox:
+    get:
+      tags: [Integration]
+      summary: 分页查询 Outbox 投递与死信队列
+      parameters:
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+        - { name: status, in: query, schema: { type: string, enum: [PENDING, PROCESSING, DELIVERED, RETRY_SCHEDULED, DEAD_LETTER, PAUSED] } }
+      responses:
+        '200':
+          description: Outbox 任务列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobs:
+                    type: array
+                    items: { $ref: '#/components/schemas/OutboxJob' }
+                  pagination: { $ref: '#/components/schemas/PaginationMeta' }
+  /api/v1/integration/outbox/{id}/replay:
+    post:
+      tags: [Integration]
+      summary: 死信任务在对账确认后重新入队（沿用原 eventId）
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: 已重新入队 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/integration/trace:
+    get:
+      tags: [Integration]
+      summary: 正反向批次/序列号谱系图查询
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: 节点与边集合 }
+  /api/v1/integration/inbound/sync:
+    post:
+      tags: [Integration]
+      summary: 外部 ERP/WMS 只读入站同步接口（仅服务账号 `integration:inbound` 鉴权）
+      security:
+        - serviceApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                entityType: { type: string }
+                updatedSince: { type: string, format: date-time }
+                records:
+                  type: array
+                  items: { type: object, additionalProperties: true }
+      responses:
+        '200': { description: 同步结果 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------- Analytics ----------------
+  /api/v1/analytics/kpis:
+    get:
+      tags: [Analytics]
+      summary: 获取带公式版本与三态语义的核心 KPI 指标
+      responses:
+        '200':
+          description: KPI 列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/KpiMetric' }
+  /api/v1/analytics/kpis/{id}/drilldown:
+    get:
+      tags: [Analytics]
+      summary: KPI 公式版本与支撑源单据下钻
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: KPI 下钻详情 }
+  /api/v1/analytics/blueprint-export:
+    get:
+      tags: [Analytics]
+      summary: 导出当前组合的方案文档（Markdown / JSON）
+      parameters:
+        - { name: format, in: query, schema: { type: string, enum: [md, json], default: md } }
+      responses:
+        '200': { description: 导出内容 }
+
+  # ---------------- AI & Action Proposals ----------------
+  /api/v1/ai/capabilities:
+    get:
+      tags: [AI]
+      summary: 查看按 activeSystems 裁剪后的工具集、网关与降级状态
+      responses:
+        '200': { description: AI 能力清单 }
+  /api/v1/ai/settings:
+    get:
+      tags: [AI]
+      summary: 获取 AI 设置（永不回显明文密钥或掩码，仅返回 hasApiKey）
+      responses:
+        '200': { description: AI 设置摘要 }
+    put:
+      tags: [AI]
+      summary: 更新 AI 设置（需 admin；BYOK 需开启 FEATURE_BYOK_ENABLED 且通过白名单校验）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                provider: { type: string, enum: [builtin, openai_compatible] }
+                baseUrl: { type: string, format: uri }
+                apiKey: { type: string, writeOnly: true }
+                model: { type: string }
+      responses:
+        '200': { description: 已更新 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/ai/history:
+    get:
+      tags: [AI]
+      summary: 查询当前用户的 AI 会话历史（严格按用户隔离）
+      parameters:
+        - { name: sessionId, in: query, schema: { type: string } }
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200': { description: 会话消息列表 }
+    delete:
+      tags: [AI]
+      summary: 清空当前用户的 AI 会话历史
+      parameters:
+        - { name: sessionId, in: query, schema: { type: string } }
+      responses:
+        '200': { description: 已清空 }
+  /api/v1/ai/chat:
+    post:
+      tags: [AI]
+      summary: 发起受控 AI 对话（总预算 <=20s，失败自动降级 builtin 并返回服务端提案）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string, maxLength: 4000 }
+                sessionId: { type: string }
+      responses:
+        '200': { description: 推理结果、degraded 标志与持久化 proposals }
+        '429': { description: AI 配额或限流超限 }
+  /api/v1/ai/system-copilot:
+    post:
+      tags: [AI]
+      summary: 在单域工作台调用定向 AI 技能
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [systemCode, prompt]
+              properties:
+                systemCode: { type: string }
+                prompt: { type: string }
+      responses:
+        '200': { description: 技能响应 }
+  /api/v1/ai/proposals:
+    get:
+      tags: [AI]
+      summary: 分页查询动作提案及审批状态
+      parameters:
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+        - { name: status, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: 提案列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  proposals:
+                    type: array
+                    items: { $ref: '#/components/schemas/ActionProposal' }
+                  pagination: { $ref: '#/components/schemas/PaginationMeta' }
+    post:
+      tags: [AI]
+      summary: 由服务端按确定性模板签发动作提案
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetSystem, actionType, payload]
+              properties:
+                targetSystem: { type: string }
+                actionType: { type: string }
+                title: { type: string }
+                payload: { type: object, additionalProperties: true }
+      responses:
+        '201':
+          description: 提案已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActionProposal' }
+  /api/v1/ai/proposals/{id}/approve:
+    post:
+      tags: [AI]
+      summary: 审批通过提案（高风险强制发起人与审批人分离）
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: 已批准 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/ai/proposals/{id}/reject:
+    post:
+      tags: [AI]
+      summary: 拒绝提案并记录原因
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: 已拒绝 }
+  /api/v1/ai/proposals/{id}/execute:
+    post:
+      tags: [AI]
+      summary: 幂等执行已批准提案（禁止空条件回退修改首条记录）
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: 执行回执（重放返回首次结果） }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  # ---------------- Admin ----------------
+  /api/v1/admin/users:
+    get:
+      tags: [Admin]
+      summary: 分页查询用户列表（仅 admin）
+      parameters:
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+      responses:
+        '200': { description: 用户列表 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin]
+      summary: 创建本地用户（仅 admin）
+      responses:
+        '201': { description: 已创建 }
+  /api/v1/admin/users/{id}:
+    patch:
+      tags: [Admin]
+      summary: 更新用户角色、状态或重置锁定/密码（仅 admin）
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: 已更新 }
+  /api/v1/admin/audit:
+    get:
+      tags: [Admin]
+      summary: 按人/资源/动作/时间/requestId 检索仅追加审计日志（支持 CSV/JSON 导出）
+      parameters:
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+        - { name: actorId, in: query, schema: { type: string } }
+        - { name: resourceId, in: query, schema: { type: string } }
+        - { name: requestId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
+      responses:
+        '200': { description: 审计日志分页列表 }
+  /api/v1/admin/feature-flags:
+    get:
+      tags: [Admin]
+      summary: 查询功能开关（如 FEATURE_BYOK_ENABLED、FEATURE_OUTBOUND_POSTING）
+      responses:
+        '200':
+          description: 开关列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FeatureFlag' }
+  /api/v1/admin/feature-flags/{key}:
+    put:
+      tags: [Admin]
+      summary: 热更新功能开关（30s 内生效并写入审计）
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        '200': { description: 已更新 }
+  /api/v1/admin/service-accounts:
+    get:
+      tags: [Admin]
+      summary: 查询服务账号摘要（不含 API Key 原文）
+      responses:
+        '200': { description: 服务账号列表 }
+    post:
+      tags: [Admin]
+      summary: 创建服务账号并仅本次返回 API Key 原文
+      responses:
+        '201': { description: 已创建 }
+  /api/v1/admin/service-accounts/{id}/revoke:
+    post:
+      tags: [Admin]
+      summary: 立即吊销服务账号凭据
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: 已吊销 }
+  /api/v1/admin/service-accounts/{id}/rotate:
+    post:
+      tags: [Admin]
+      summary: 轮换服务账号 API Key（旧凭据立即失效）
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: 已轮换并仅本次返回新 Key }
+  /api/v1/admin/system-status:
+    get:
+      tags: [Admin]
+      summary: 获取运行模式、应用版本、schema 版本、DB 大小、Outbox/死信统计与最近备份状态
+      responses:
+        '200': { description: 系统状态 }
+
+  # ---------------- Observability ----------------
+  /api/v1/metrics:
+    get:
+      tags: [Observability]
+      summary: Prometheus/JSON 指标端点（仅内网 + METRICS_TOKEN 访问）
+      security:
+        - metricsToken: []
+      responses:
+        '200': { description: 指标文本 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/telemetry/client-error:
+    post:
+      tags: [Observability]
+      summary: 上报前端未捕获错误与 Web Vitals（不含 PII）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, message]
+              properties:
+                type: { type: string, enum: [error, unhandledrejection, web_vital] }
+                message: { type: string, maxLength: 1000 }
+                requestId: { type: string }
+                route: { type: string }
+                appVersion: { type: string }
+                metrics: { type: object, additionalProperties: true }
+      responses:
+        '202': { description: 已受理 }
