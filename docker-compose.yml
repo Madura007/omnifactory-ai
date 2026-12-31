@@ -1,0 +1,38 @@
+services:
+  omnifactory:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: omnifactory-ai:latest
+    container_name: omnifactory-ai
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3001}:3001"
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "3001"
+      DB_PATH: /app/packages/server/data/omnifactory.db
+      # Optional BYOK OpenAI-compatible LLM settings.
+      # Leave empty to use the zero-config built-in Live-Data Reasoning Engine.
+      OPENAI_BASE_URL: "${OPENAI_BASE_URL:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENAI_MODEL: "${OPENAI_MODEL:-}"
+    volumes:
+      - omnifactory_data:/app/packages/server/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/api/workspace').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  omnifactory_data:
+    driver: local

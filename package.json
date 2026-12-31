@@ -1,0 +1,24 @@
+{
+  "name": "omnifactory-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI-native modular industrial operating suite covering 16 manufacturing systems with dynamic Source-of-Truth governance.",
+  "workspaces": [
+    "packages/shared",
+    "packages/server",
+    "packages/web"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "npm run build -w @omnifactory/shared && npm run build -w @omnifactory/server && npm run build -w @omnifactory/web",
+    "typecheck": "npm run typecheck -w @omnifactory/shared && npm run typecheck -w @omnifactory/server && npm run typecheck -w @omnifactory/web",
+    "test": "npm run test -w @omnifactory/shared && npm run test -w @omnifactory/server",
+    "dev:server": "npm run dev -w @omnifactory/server",
+    "dev:web": "npm run dev -w @omnifactory/web",
+    "dev": "node -e \"const { spawn } = require('node:child_process'); const opts = { stdio: 'inherit', shell: true }; const s = spawn('npm run dev -w @omnifactory/server', opts); const w = spawn('npm run dev -w @omnifactory/web', opts); const stop = () => { s.kill(); w.kill(); process.exit(0); }; process.on('SIGINT', stop); process.on('SIGTERM', stop);\"",
+    "start": "npm run start -w @omnifactory/server"
+  },
+  "license": "MIT"
+}
